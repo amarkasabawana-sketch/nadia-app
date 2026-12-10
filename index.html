@@ -76,6 +76,33 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      /* ---------- Foto Nadia (animasi hidup: napas + cahaya saat bicara) ---------- */
+      .nadia-face {
+        flex: 0 0 auto;
+        width: 54px; height: 54px;
+        border-radius: 50%;
+        overflow: hidden;
+        border: 2px solid var(--accent);
+        box-shadow: 0 0 0 3px rgba(255,255,255,.06);
+        animation: nadia-breathe 4s ease-in-out infinite;
+      }
+      .nadia-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      @keyframes nadia-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+      .nadia-face.speaking { animation: nadia-breathe 4s ease-in-out infinite, nadia-speak .9s ease-in-out infinite; }
+      @keyframes nadia-speak { 0%, 100% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 10px 1px var(--accent); } 50% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 22px 5px var(--accent); } }
+      .nadia-face.listening { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 12px 1px #7dd3fc; }
+      .nadia-face.thinking { animation: nadia-think 1.4s ease-in-out infinite; }
+      @keyframes nadia-think { 0%, 100% { transform: scale(1) rotate(0deg); } 50% { transform: scale(1.03) rotate(-1.2deg); } }
+      .nadia-hero {
+        width: 132px; height: 132px;
+        border-radius: 50%;
+        object-fit: cover;
+        display: block;
+        margin: 8px auto 12px;
+        border: 3px solid var(--accent);
+        box-shadow: 0 0 24px rgba(0,0,0,.5);
+        animation: nadia-breathe 4s ease-in-out infinite;
+      }
       .conn {
         flex: 0 0 auto;
         display: inline-flex;
@@ -368,6 +395,7 @@
   </head>
   <body>
     <header>
+      <div class="nadia-face" id="nadiaFace"><img src="nadia-portrait.webp" alt="Foto Nadia"></div>
       <div class="who">
         <h1>Nadia</h1>
         <p id="voiceInfo">Suara: GadisNeural</p>
@@ -396,6 +424,7 @@
 
     <main id="chat" aria-live="polite">
       <div class="empty" id="emptyState">
+        <img class="nadia-hero" src="nadia-portrait.webp" alt="Foto Nadia">
         <p class="big">Halo, saya Nadia</p>
         <p>Mode Otomatis menyala — bicara saja kapan pun, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Sambungkan kacamata Bluetooth supaya suara keluar di sana. Kalau mau cara lama, matikan saklar Otomatis lalu ketuk tombol mic.</p>
       </div>
@@ -453,6 +482,7 @@
         var chat = document.getElementById("chat");
         var emptyState = document.getElementById("emptyState");
         var statusText = document.getElementById("statusText");
+        var nadiaFace = document.getElementById("nadiaFace");
         var connPill = document.getElementById("connPill");
         var connText = document.getElementById("connText");
         var voiceInfo = document.getElementById("voiceInfo");
@@ -541,6 +571,7 @@
         };
         function applyState(state) {
           serverState = state;
+          if (nadiaFace) nadiaFace.className = "nadia-face" + (state === "SPEAKING" ? " speaking" : state === "LISTENING" ? " listening" : (state === "THINKING" || state === "PROCESSING") ? " thinking" : "");
           busy = state !== "IDLE" && state !== "LISTENING";
           if (!recording && !autoRecording) {
             if (state === "IDLE" && autoMode) {

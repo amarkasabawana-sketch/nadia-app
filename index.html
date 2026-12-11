@@ -1588,14 +1588,51 @@
               requestCamera(target);
             });
           };
+          // Matikan stream lama DULU, lalu minta kamera target; kalau gagal,
+          // pulihkan kamera lama supaya panel tidak kosong.
+          // KENAPA HARUS DIMATIKAN DULU: kebanyakan HP Android hanya bisa
+          // membuka SATU kamera dalam satu waktu. Meminta kamera baru selagi
+          // kamera lama masih terbuka ditolak ("camera busy") — dan itulah
+          // kenapa tombol ganti tidak berfungsi di HP pemilik meski daftar
+          // kameranya sudah benar. Stream lama baru dihentikan SETELAH
+          // stream baru didapat adalah pola yang salah di Android.
+          var stopCurrentStream = function () {
+            if (cameraStream) cameraStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            cameraStream = null;
+            if (cameraVideo) cameraVideo.srcObject = null;
+          };
+          var reopenPrevCamera = function (prevDeviceId, targetName) {
+            var done = function (stream) {
+              afterCameraStream(stream);
+              cameraStream = stream;
+              if (cameraVideo) cameraVideo.srcObject = stream;
+              cameraSwitching = false;
+              updateSwitchBtn();
+              addSystem('Kamera ' + targetName + ' tidak tersedia di HP ini.', true);
+            };
+            var giveUp = function () {
+              cameraSwitching = false;
+              cameraStream = null;
+              addSystem('Kamera ' + targetName + ' tidak tersedia di HP ini.', true);
+              closeCamera();
+            };
+            var tryDefault = function () {
+              navigator.mediaDevices.getUserMedia({ video: true }).then(done).catch(giveUp);
+            };
+            if (prevDeviceId) {
+              navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: prevDeviceId } } }).then(done).catch(tryDefault);
+            } else {
+              tryDefault();
+            }
+          };
           // Minta stream kamera target: 1) deviceId exact (paling pasti di
           // Android), 2) facingMode ideal untuk sisi target, 3) gagal →
-          // pesan + stream lama tetap jalan (panel tidak kosong, tidak crash).
+          // pulihkan kamera lama (panel tidak kosong, tidak crash).
           var requestCamera = function (target) {
-            var prevStream = cameraStream;
+            var prevDeviceId = cameraDeviceId;
             var targetName = target.facing === 'environment' ? 'belakang' : (target.facing === 'user' ? 'depan' : 'lain');
+            stopCurrentStream();
             var gotStream = function (stream) {
-              if (prevStream) prevStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
               afterCameraStream(stream);
               cameraStream = stream;
               if (target.facing && cameraFacingMode !== 'user' && cameraFacingMode !== 'environment') cameraFacingMode = target.facing;
@@ -1603,43 +1640,40 @@
               cameraSwitching = false;
               updateSwitchBtn();
             };
-            var switchFailed = function () {
-              cameraSwitching = false;
-              addSystem('Kamera ' + targetName + ' tidak tersedia di HP ini.', true);
-              if (cameraVideo && cameraStream) cameraVideo.srcObject = cameraStream;
-            };
             navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: target.deviceId } } })
               .then(gotStream)
               .catch(function () {
                 if (target.facing === 'user' || target.facing === 'environment') {
                   navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: target.facing } } })
                     .then(gotStream)
-                    .catch(switchFailed);
+                    .catch(function () { reopenPrevCamera(prevDeviceId, targetName); });
                 } else {
-                  switchFailed();
+                  reopenPrevCamera(prevDeviceId, targetName);
                 }
               });
           };
           // Jalan terakhir kalau daftar kamera tidak bisa didapat
-          // (enumerateDevices kosong): cara lama, toggle facingMode exact.
+          // (enumerateDevices kosong): cara lama, toggle facingMode exact,
+          // lalu ideal, lalu pulihkan kamera lama.
           var switchByFacingMode = function () {
             var cur = currentFacingMode();
             var next = cur === 'environment' ? 'user' : 'environment';
-            var prevStream = cameraStream;
+            var prevDeviceId = cameraDeviceId;
+            stopCurrentStream();
+            var gotStream = function (stream) {
+              afterCameraStream(stream);
+              cameraStream = stream;
+              cameraFacingMode = next;
+              if (cameraVideo) cameraVideo.srcObject = stream;
+              cameraSwitching = false;
+              updateSwitchBtn();
+            };
             navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: next } } })
-              .then(function (stream) {
-                if (prevStream) prevStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-                afterCameraStream(stream);
-                cameraStream = stream;
-                cameraFacingMode = next;
-                if (cameraVideo) cameraVideo.srcObject = stream;
-                cameraSwitching = false;
-                updateSwitchBtn();
-              })
+              .then(gotStream)
               .catch(function () {
-                cameraSwitching = false;
-                addSystem('Kamera ' + (next === 'environment' ? 'belakang' : 'depan') + ' tidak tersedia di HP ini.', true);
-                if (cameraVideo && cameraStream) cameraVideo.srcObject = cameraStream;
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: next } } })
+                  .then(gotStream)
+                  .catch(function () { reopenPrevCamera(prevDeviceId, next === 'environment' ? 'belakang' : 'depan'); });
               });
           };
           if (cameraRecording) {

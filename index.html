@@ -295,6 +295,24 @@
       }
       .rec-meta.show { display: flex; }
       #recTimer { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; color: var(--accent); }
+      .memo-meta {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        margin-top: 6px;
+      }
+      .memo-meta.show { display: flex; }
+      .memo-meta .memo-label { font-size: 14px; font-weight: 700; color: #f87171; }
+      #memoTimer { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; color: var(--accent); }
+      #memoStopBtn {
+        padding: 6px 12px;
+        border: none; border-radius: 999px;
+        background: #dc2626; color: #fff;
+        font-size: 13px; font-weight: 700;
+        cursor: pointer;
+      }
+      .memo-audio { width: 100%; margin-top: 6px; }
       .meter {
         width: 130px; height: 8px;
         background: var(--surface-2);
@@ -490,6 +508,11 @@
         <span id="recTimer">0:00</span>
         <div class="meter" aria-hidden="true"><div id="meterFill"></div></div>
       </div>
+      <div class="memo-meta" id="memoMeta">
+        <span class="memo-label">● MEREKAM</span>
+        <span id="memoTimer">0:00</span>
+        <button type="button" id="memoStopBtn">■ BERHENTI</button>
+      </div>
       <p class="sleep-hint">Kalau Nadia tidak menjawab, backend mungkin sedang tidur — ketuk Bangunkan server, tunggu sebentar, aplikasi tersambung sendiri.</p>
     </div>
 
@@ -557,6 +580,9 @@
         var recMeta = document.getElementById("recMeta");
         var recTimer = document.getElementById("recTimer");
         var meterFill = document.getElementById("meterFill");
+        var memoMeta = document.getElementById("memoMeta");
+        var memoTimer = document.getElementById("memoTimer");
+        var memoStopBtn = document.getElementById("memoStopBtn");
         var typeForm = document.getElementById("typeForm");
         var textInput = document.getElementById("textInput");
         var sendBtn = document.getElementById("sendBtn");
@@ -590,6 +616,19 @@
         var audioCtx = null;
         var analyser = null;
         var meterRaf = null;
+
+        /* ---------- Rekam suara (memo, seperti aplikasi perekam HP) ----------
+           NAMA FUNGSI SENGAJA BERBEDA dari rekam turn suara (startRecording /
+           stopRecording) dan dari rekam kamera (startCameraRecording /
+           stopCameraRecording): deklarasi fungsi dengan nama yang sama dalam
+           satu IIFE akan saling menimpa. */
+        var memoRecording = false;
+        var memoRecorder = null;
+        var memoStream = null;
+        var memoChunks = [];
+        var memoMime = "";
+        var memoStart = 0;
+        var memoTimerId = null;
 
         var currentNadiaBubble = null;
 
@@ -625,10 +664,10 @@
         }
         function refreshControls() {
           var canTalk = connected && !busy;
-          micBtn.disabled = !canTalk && !recording && !autoRecording;
+          micBtn.disabled = !canTalk && !recording && !autoRecording && !memoRecording;
           textInput.disabled = !canTalk;
           sendBtn.disabled = !canTalk;
-          micBtn.setAttribute("aria-label", (recording || autoRecording) ? "Kirim rekaman" : "Mulai bicara");
+          micBtn.setAttribute("aria-label", memoRecording ? "Berhenti merekam suara" : (recording || autoRecording) ? "Kirim rekaman" : "Mulai bicara");
         }
 
         /* ---------- state from server ---------- */
@@ -643,7 +682,7 @@
           serverState = state;
           if (nadiaFace) nadiaFace.className = "nadia-face" + (state === "SPEAKING" ? " speaking" : state === "LISTENING" ? " listening" : (state === "THINKING" || state === "PROCESSING") ? " thinking" : "");
           busy = state !== "IDLE" && state !== "LISTENING";
-          if (!recording && !autoRecording) {
+          if (!recording && !autoRecording && !memoRecording) {
             if (state === "IDLE") {
               if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nadia'…", false);
               else if (autoMode) setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
@@ -761,6 +800,11 @@
                 break;
               case "audio":
                 if (msg.base64) enqueueAudio(msg.base64);
+                // Cadangan terakhir server (format:'browser') tidak membawa
+                // audio — bacakan teksnya lewat speechSynthesis. Sebelumnya
+                // pesan ini diabaikan aplikasi, jadi satu bagian yang semua
+                // mesin TTS-nya gagal akan hilang tanpa suara.
+                else if (msg.format === "browser" && msg.text) speakLocal(msg.text);
                 break;
               case "sleep":
                 if (msg.text) {
@@ -837,6 +881,42 @@
                   addSystem("Tidak ada video yang sedang direkam.");
                 }
                 break;
+              case "record_audio":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                startVoiceMemoRecording();
+                break;
+              case "stop_record_audio":
+                currentNadiaBubble = null;
+                if (memoRecording) {
+                  if (msg.text) {
+                    addBubble("nadia", msg.text);
+                    speakLocal(msg.text);
+                  }
+                  stopVoiceMemoRecording();
+                } else {
+                  addSystem("Tidak ada rekaman suara yang berjalan.");
+                }
+                break;
+              case "start_live_view":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                startLiveView();
+                break;
+              case "stop_live_view":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                stopLiveView();
+                break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
                 currentNadiaBubble = null;
@@ -849,9 +929,11 @@
             var wasConnected = connected;
             connected = false;
             busy = false;
+            stopLiveView();
             stopAutoMic();
             stopWakeListening();
             if (recording) stopRecording(false);
+            if (memoRecording) stopVoiceMemoRecording();
             refreshControls();
             if (wasConnected) {
               retryLoopActive = false;
@@ -1107,7 +1189,132 @@
           refreshControls();
         }
 
+        /* ---------- Rekam suara (memo) ----------
+           Seperti aplikasi perekam suara bawaan HP: merekam dari mic,
+           hasilnya file audio di chat + tautan Unduh, tersimpan di HP saja
+           (TIDAK dikirim ke server — beda dengan rekam turn suara yang
+           dikirim untuk dijawab Nadia). Selama merekam, pendengaran dijeda
+           (satu mic tidak bisa dipakai dua hal sekaligus — sama seperti
+           aturan satu-kamera di Android); selesai berhenti, mode dengar
+           sebelumnya dipulihkan. Perintah suara "berhenti rekam suara"
+           TIDAK bisa didengar selama merekam (mic sibuk) — cara berhenti
+           utamanya adalah tombol "■ BERHENTI" di layar atau ketukan tombol
+           mic; perintah berhenti tetap berfungsi bila DIKETIK sebagai teks.
+           Jangan jalankan SpeechRecognition bersamaan dengan MediaRecorder. */
+        function restoreListeningAfterMemo() {
+          if (!connected) return;
+          if (wakeMode && !awake) {
+            startWakeListening();
+            setStatus("Menunggu dipanggil 'Nadia'…", false);
+          } else if (autoMode) {
+            startAutoMic();
+          }
+          refreshControls();
+        }
+        function startVoiceMemoRecording() {
+          if (memoRecording) { addSystem("Sedang merekam suara."); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+            addSystem("Browser ini tidak mendukung perekaman suara.", true);
+            return;
+          }
+          // Mic dipakai rekaman: hentikan dulu semua pendengaran (wake-word,
+          // VAD otomatis, dan turn suara manual yang mungkin sedang jalan).
+          // stopAutoMic sudah menghentikan VAD yang sedang merekam.
+          stopWakeListening();
+          stopAutoMic();
+          if (recording) stopRecording(false);
+          navigator.mediaDevices.getUserMedia({ audio: true })
+            .then(function (stream) {
+              memoStream = stream;
+              memoChunks = [];
+              memoMime = "";
+              if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) memoMime = "audio/webm;codecs=opus";
+              else if (MediaRecorder.isTypeSupported("audio/webm")) memoMime = "audio/webm";
+              else if (MediaRecorder.isTypeSupported("audio/mp4")) memoMime = "audio/mp4";
+              try {
+                memoRecorder = memoMime ? new MediaRecorder(stream, { mimeType: memoMime }) : new MediaRecorder(stream);
+              } catch (e) {
+                memoRecorder = new MediaRecorder(stream);
+              }
+              memoRecorder.ondataavailable = function (e) {
+                if (e.data && e.data.size > 0) memoChunks.push(e.data);
+              };
+              memoRecorder.onstop = function () { finishVoiceMemo(); };
+              memoRecorder.start();
+              memoRecording = true;
+              memoStart = Date.now();
+              memoTimer.textContent = "0:00";
+              memoTimerId = setInterval(function () { memoTimer.textContent = fmtTime(Date.now() - memoStart); }, 250);
+              memoMeta.classList.add("show");
+              micBtn.classList.add("recording");
+              micIcon.style.display = "none";
+              stopIcon.style.display = "";
+              setStatus("● Merekam suara…", true);
+              refreshControls();
+            })
+            .catch(function () {
+              addSystem("Izin mikrofon ditolak — izinkan mikrofon di pengaturan browser HP.", true);
+              restoreListeningAfterMemo();
+            });
+        }
+        function stopVoiceMemoRecording() {
+          if (!memoRecording || !memoRecorder) return;
+          try { memoRecorder.stop(); } catch (e) { finishVoiceMemo(); }
+          // finishVoiceMemo dipanggil lewat onstop; kalau onstop tidak jalan
+          // (error), dipanggil langsung supaya timer/indikator tidak nyangkut.
+        }
+        function finishVoiceMemo() {
+          if (!memoRecording && !memoChunks.length) { restoreListeningAfterMemo(); return; }
+          memoRecording = false;
+          clearInterval(memoTimerId);
+          memoTimerId = null;
+          memoMeta.classList.remove("show");
+          micBtn.classList.remove("recording");
+          micIcon.style.display = "";
+          stopIcon.style.display = "none";
+          var chunks = memoChunks;
+          memoChunks = [];
+          var stream = memoStream;
+          memoStream = null;
+          if (stream) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          if (!chunks.length) {
+            addSystem("Rekaman suara kosong — tidak ada suara yang terekam.", true);
+            restoreListeningAfterMemo();
+            return;
+          }
+          try {
+            var mime = memoMime || (memoRecorder && memoRecorder.mimeType) || "audio/webm";
+            var blob = new Blob(chunks, { type: mime });
+            var url = URL.createObjectURL(blob);
+            var b = addBubble("nadia", "Ini rekaman suaranya \uD83C\uDFA4");
+            var au = document.createElement("audio");
+            au.className = "memo-audio";
+            au.src = url;
+            au.controls = true;
+            b.appendChild(au);
+            var a = document.createElement("a");
+            var now = new Date();
+            function pad(n) { return (n < 10 ? "0" : "") + n; }
+            a.href = url;
+            a.download = "nadia-rekaman-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + (mime.indexOf("mp4") >= 0 ? ".m4a" : ".webm");
+            a.textContent = "Unduh rekaman";
+            a.style.display = "block";
+            a.style.marginTop = "6px";
+            a.style.color = "#7dd3fc";
+            a.style.textDecoration = "underline";
+            b.appendChild(a);
+            scrollDown();
+          } catch (e) {
+            addSystem("Gagal menyimpan rekaman suara.", true);
+          }
+          restoreListeningAfterMemo();
+        }
+        if (memoStopBtn) memoStopBtn.addEventListener("click", function () {
+          stopVoiceMemoRecording();
+        });
+
         micBtn.addEventListener("click", function () {
+          if (memoRecording) { stopVoiceMemoRecording(); return; }
           if (autoRecording) { stopAutoRecording(true); return; }
           if (wakeMode && !awake) {
             wakeNow();
@@ -1120,15 +1327,41 @@
         });
 
         /* ---------- text input ---------- */
-        function sendText(text) {
-          if (!text || !connected || busy) return false;
-          if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+        function sendTextNow(text) {
           ws.send(JSON.stringify({ type: "text", text: text }));
           addBubble("user", text);
           busy = true;
           setStatus("Nadia berpikir…", true);
           refreshControls();
           return true;
+        }
+        function sendText(text) {
+          if (!text || !connected || busy) return false;
+          if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+          // Pertanyaan tentang foto terakhir: kirim dulu fotonya (photo),
+          // lalu turn teksnya — urutan WS terjaga, server melampirkan foto
+          // itu ke giliran ini saja. Tanpa foto -> jangan kirim turn.
+          if (PHOTO_Q_RE.test(text)) {
+            if (!lastPhoto) { addSystem("Belum ada foto — foto dulu ya."); return false; }
+            var b64 = lastPhoto.b64 || (lastPhoto.dataUrl.split(",")[1] || null);
+            if (b64) ws.send(JSON.stringify({ type: "photo", data: b64 }));
+            return sendTextNow(text);
+          }
+          // Pertanyaan tentang video terakhir: kirim dulu satu frame tengah
+          // videonya sebagai photo (async — turn teks menyusul setelah
+          // frame siap). Tanpa video -> jangan kirim turn.
+          if (VIDEO_Q_RE.test(text)) {
+            if (!lastVideoBlob) { addSystem("Belum ada video — rekam video dulu ya."); return false; }
+            busy = true;
+            setStatus("Menyiapkan cuplikan video…", true);
+            captureVideoFrame(lastVideoBlob, function (fb64) {
+              if (fb64) ws.send(JSON.stringify({ type: "photo", data: fb64 }));
+              else addSystem("Tidak bisa membaca cuplikan video ini.", true);
+              sendTextNow(text);
+            });
+            return true;
+          }
+          return sendTextNow(text);
         }
         typeForm.addEventListener("submit", function (e) {
           e.preventDefault();
@@ -1188,7 +1421,7 @@
         }
 
         function updateAutoStatus() {
-          if (autoRecording || recording) return;
+          if (autoRecording || recording || memoRecording) return;
           if (serverState === "IDLE" && !busy) {
             if (wakeMode && !awake && connected) {
               setStatus("Menunggu dipanggil 'Nadia'…", false);
@@ -1201,7 +1434,7 @@
         }
 
         function startAutoMic() {
-          if (!autoMode || autoStream) return;
+          if (!autoMode || autoStream || memoRecording) return;
           if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
@@ -1417,6 +1650,15 @@
           if (cameraCount) cameraCount.textContent = "";
         }
         function closeCamera() {
+          // Menutup panel juga menghentikan mode lihat live: hentikan
+          // pengiriman frame dan beri tahu server supaya frame lama
+          // dibersihkan (pertanyaan berikutnya tidak memakai gambar basi).
+          if (liveView) {
+            stopLiveView();
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              try { ws.send(JSON.stringify({ type: "live_off" })); } catch (e) {}
+            }
+          }
           // Kalau sedang merekam, hentikan dulu rekamannya (onstop akan
           // menampilkan hasil videonya), baru matikan stream sedikit
           // kemudian supaya data rekaman sempat tersimpan.
@@ -1696,6 +1938,20 @@
             c.height = cameraVideo.videoHeight;
             c.getContext("2d").drawImage(cameraVideo, 0, 0);
             var dataUrl = c.toDataURL("image/jpeg", 0.9);
+            // Simpan foto terakhir + salinan kecilnya (maks 1024px, JPEG
+            // 0.8) untuk dikirim ke server KALAU Chandra bertanya tentang
+            // foto ini — dihitung di sini supaya sendText yang sinkron bisa
+            // langsung memakainya. Foto TIDAK dikirim sebelum ditanya.
+            var smallB64 = null;
+            try {
+              var sc = Math.min(1, 1024 / Math.max(c.width, c.height));
+              var scv = document.createElement("canvas");
+              scv.width = Math.max(1, Math.round(c.width * sc));
+              scv.height = Math.max(1, Math.round(c.height * sc));
+              scv.getContext("2d").drawImage(c, 0, 0, scv.width, scv.height);
+              smallB64 = scv.toDataURL("image/jpeg", 0.8).split(",")[1] || null;
+            } catch (e) { smallB64 = null; }
+            lastPhoto = { dataUrl: dataUrl, b64: smallB64 };
             var b = addBubble("nadia", "Ini fotonya \uD83D\uDCF7");
             var img = document.createElement("img");
             img.className = "photo";
@@ -1805,6 +2061,7 @@
           if (!cameraRecChunks.length) return;
           try {
             var blob = new Blob(cameraRecChunks, { type: "video/webm" });
+            lastVideoBlob = blob; // simpan untuk pertanyaan tentang video ini
             cameraRecChunks = [];
             var url = URL.createObjectURL(blob);
             var b = addBubble("nadia", "Ini videonya \uD83C\uDFA5");
@@ -1835,6 +2092,86 @@
           else startCameraRecording();
         });
 
+        /* ---------- Lihat live (ala Ray-Ban Meta) + baca foto/video ----------
+           "Nadia, lihat ini" -> kamera hidup, satu frame kecil dikirim ke
+           server tiap 3 detik; Nadia menjelaskan HANYA kalau ditanya
+           ("Nadia, apa itu?") — server melampirkan frame terakhir ke Gemini,
+           lalu mencari informasinya di internet sebelum menjelaskan.
+           PRIVASI: frame TIDAK dikirim di luar mode live; foto hanya dikirim
+           kalau Chandra bertanya tentang foto itu. Kamera HP adalah "mata"
+           Nadia (kacamatanya tidak ada kamera). */
+        var liveView = false;        // mode lihat live aktif
+        var liveFrameTimer = null;   // interval kirim frame tiap 3 detik
+        var lastPhoto = null;        // {dataUrl, b64} foto terakhir yang diambil
+        var lastVideoBlob = null;    // blob video terakhir yang direkam
+        // Pola pertanyaan tentang foto / video yang baru diambil. Dicek di
+        // sendText (teks yang diketik / dikenali wake-word); turn suara
+        // langsung (mic) tidak bisa memakainya karena transkripnya baru
+        // diketahui server.
+        var PHOTO_Q_RE = /(apa (yang )?ada di foto|jelaskan foto|baca foto|foto ini apa|apa isi foto|di foto ini ada apa)/i;
+        var VIDEO_Q_RE = /(apa (yang )?ada di video|jelaskan video|baca video|video ini apa|apa isi video|di video ini ada apa)/i;
+        function sendLiveFrame() {
+          if (!liveView || !cameraStream || !cameraVideo || !cameraVideo.videoWidth) return;
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          try {
+            var w = cameraVideo.videoWidth, h = cameraVideo.videoHeight;
+            var s = Math.min(1, 640 / Math.max(w, h));
+            var c = document.createElement("canvas");
+            c.width = Math.max(1, Math.round(w * s));
+            c.height = Math.max(1, Math.round(h * s));
+            c.getContext("2d").drawImage(cameraVideo, 0, 0, c.width, c.height);
+            var b64 = c.toDataURL("image/jpeg", 0.7).split(",")[1];
+            if (b64) ws.send(JSON.stringify({ type: "frame", data: b64 }));
+          } catch (e) { /* frame gagal — coba lagi 3 detik berikutnya */ }
+        }
+        function startLiveView() {
+          liveView = true;
+          openCamera();
+          if (liveFrameTimer) clearInterval(liveFrameTimer);
+          liveFrameTimer = setInterval(sendLiveFrame, 3000);
+          sendLiveFrame();
+        }
+        function stopLiveView() {
+          liveView = false;
+          if (liveFrameTimer) { clearInterval(liveFrameTimer); liveFrameTimer = null; }
+        }
+        // Satu frame tengah dari blob video (untuk pertanyaan tentang video
+        // rekaman). Async: muat video, seek ke tengah, gambar ke canvas.
+        // Callback menerima base64 murni atau null (gagal / timeout 8 detik).
+        function captureVideoFrame(blob, cb) {
+          try {
+            var url = URL.createObjectURL(blob);
+            var v = document.createElement("video");
+            v.muted = true;
+            v.playsInline = true;
+            v.preload = "auto";
+            var done = false;
+            var finish = function (b64) {
+              if (done) return;
+              done = true;
+              try { URL.revokeObjectURL(url); } catch (e) {}
+              cb(b64);
+            };
+            v.onloadedmetadata = function () {
+              try { v.currentTime = Math.max(0, (v.duration || 0) / 2); } catch (e) { finish(null); }
+            };
+            v.onseeked = function () {
+              try {
+                if (!v.videoWidth) return finish(null);
+                var s = Math.min(1, 1024 / Math.max(v.videoWidth, v.videoHeight));
+                var c = document.createElement("canvas");
+                c.width = Math.max(1, Math.round(v.videoWidth * s));
+                c.height = Math.max(1, Math.round(v.videoHeight * s));
+                c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+                finish(c.toDataURL("image/jpeg", 0.8).split(",")[1] || null);
+              } catch (e) { finish(null); }
+            };
+            v.onerror = function () { finish(null); };
+            v.src = url;
+            setTimeout(function () { finish(null); }, 8000);
+          } catch (e) { cb(null); }
+        }
+
         function wakeNow() {
           if (!wakeMode || awake) return;
           awake = true;
@@ -1858,6 +2195,7 @@
           awake = false;
           stopAutoMic();
           if (recording) stopRecording(false);
+          if (memoRecording) stopVoiceMemoRecording();
           setStatus("Menunggu dipanggil 'Nadia'…", false);
           startWakeListening();
           refreshControls();
@@ -1923,7 +2261,7 @@
         }
 
         function startWakeListening() {
-          if (!wakeMode || awake || !connected) return;
+          if (!wakeMode || awake || !connected || memoRecording) return;
           var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) {
             if (!wakeUnsupportedShown) {

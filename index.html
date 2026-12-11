@@ -773,26 +773,33 @@
               case "open_url":
                 if (msg.text) {
                   var b = addBubble("nadia", msg.text);
-                  // Tautan yang bisa diketuk: window.open dari handler pesan
-                  // WebSocket sering diblokir pemblokir pop-up di HP, jadi
-                  // balon selalu membawa tautan yang sama (ketukan pengguna
-                  // selalu diizinkan browser).
+                  // Tombol besar yang bisa diketuk: window.open dari handler
+                  // pesan WebSocket SELALU diblokir pemblokir pop-up di HP
+                  // (tab yang terbuka sendiri tanpa ketukan pengguna), dan
+                  // notifikasi "pop-up diblokir" itu membingungkan — jadi
+                  // jangan coba buka tab otomatis sama sekali. Satu-satunya
+                  // jalan masuk adalah tombol ini (ketukan pengguna selalu
+                  // diizinkan browser).
                   if (msg.url) {
                     var a = document.createElement("a");
                     a.href = msg.url;
                     a.target = "_blank";
                     a.rel = "noopener";
-                    a.textContent = "Buka di " + (msg.platform === "spotify" ? "Spotify" : "YouTube") + " \u2197";
+                    a.textContent = "▶ Buka di " + (msg.platform === "spotify" ? "Spotify" : "YouTube");
                     a.style.display = "block";
-                    a.style.marginTop = "6px";
-                    a.style.color = "#7dd3fc";
-                    a.style.textDecoration = "underline";
+                    a.style.marginTop = "10px";
+                    a.style.padding = "12px 16px";
+                    a.style.background = "#0ea5e9";
+                    a.style.color = "#fff";
+                    a.style.fontWeight = "700";
+                    a.style.textAlign = "center";
+                    a.style.borderRadius = "12px";
+                    a.style.textDecoration = "none";
                     b.appendChild(a);
                   }
                   speakLocal(msg.text);
                 }
                 currentNadiaBubble = null;
-                if (msg.url) { try { window.open(msg.url, "_blank"); } catch (e) {} }
                 break;
               case "open_camera":
                 if (msg.text) {

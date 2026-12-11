@@ -479,6 +479,7 @@
       <div class="camera-btns">
         <button type="button" id="cameraSnapBtn">📷 FOTO</button>
         <button type="button" id="cameraRecBtn">● REKAM</button>
+        <button type="button" id="cameraSwitchBtn">🔄 GANTI</button>
         <button type="button" class="secondary" id="cameraCloseBtn">Tutup</button>
       </div>
     </div>
@@ -568,6 +569,7 @@
         var cameraCount = document.getElementById("cameraCount");
         var cameraSnapBtn = document.getElementById("cameraSnapBtn");
         var cameraRecBtn = document.getElementById("cameraRecBtn");
+        var cameraSwitchBtn = document.getElementById("cameraSwitchBtn");
         var cameraCloseBtn = document.getElementById("cameraCloseBtn");
 
         var ws = null;
@@ -814,7 +816,7 @@
                   speakLocal(msg.text);
                 }
                 currentNadiaBubble = null;
-                startRecording();
+                startCameraRecording();
                 break;
               case "stop_record":
                 currentNadiaBubble = null;
@@ -823,7 +825,7 @@
                     addBubble("nadia", msg.text);
                     speakLocal(msg.text);
                   }
-                  stopRecording();
+                  stopCameraRecording();
                 } else {
                   addSystem("Tidak ada video yang sedang direkam.");
                 }
@@ -1408,7 +1410,7 @@
           // menampilkan hasil videonya), baru matikan stream sedikit
           // kemudian supaya data rekaman sempat tersimpan.
           var wasRecording = cameraRecording;
-          if (wasRecording) stopRecording();
+          if (wasRecording) stopCameraRecording();
           if (wasRecording) {
             setTimeout(function () { stopCameraStream(); }, 500);
           } else {
@@ -1425,16 +1427,80 @@
             closeCamera();
             return;
           }
-          if (cameraStream) { cameraVideo.srcObject = cameraStream; return; }
+          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); return; }
           navigator.mediaDevices.getUserMedia({ video: true })
             .then(function (stream) {
               cameraStream = stream;
               cameraVideo.srcObject = stream;
+              updateSwitchBtn();
             })
             .catch(function () {
               addSystem("Izin kamera ditolak — izinkan kamera di pengaturan browser HP.", true);
               closeCamera();
             });
+        }
+        var cameraFacingMode = 'user'; // sisi kamera yang sedang aktif
+        var cameraSwitching = false;   // ganti kamera sedang berjalan (cegah ketukan ganda)
+        // Sisi kamera yang sedang aktif: dibaca dari track kalau browser
+        // melaporkannya, kalau tidak pakai yang terakhir diketahui.
+        function currentFacingMode() {
+          try {
+            var t = cameraStream && cameraStream.getVideoTracks()[0];
+            var s = t && t.getSettings && t.getSettings();
+            if (s && (s.facingMode === 'user' || s.facingMode === 'environment')) return s.facingMode;
+          } catch (e) {}
+          return cameraFacingMode;
+        }
+        // Label tombol menunjukkan TUJUAN: "🔄 BELAKANG" saat kamera depan
+        // aktif, "🔄 DEPAN" saat kamera belakang aktif.
+        function updateSwitchBtn() {
+          if (!cameraSwitchBtn) return;
+          var cur = currentFacingMode();
+          if (cur === 'user') cameraSwitchBtn.textContent = '🔄 BELAKANG';
+          else if (cur === 'environment') cameraSwitchBtn.textContent = '🔄 DEPAN';
+          else cameraSwitchBtn.textContent = '🔄 GANTI';
+        }
+        function switchCamera() {
+          if (!cameraPanel || !cameraPanel.classList.contains('show')) return;
+          if (cameraSwitching) return;
+          if (!cameraStream) { openCamera(); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            addSystem('Kamera tidak tersedia di browser ini.', true);
+            return;
+          }
+          cameraSwitching = true;
+          var doSwitch = function () {
+            var cur = currentFacingMode();
+            var next = cur === 'environment' ? 'user' : 'environment';
+            var prevStream = cameraStream;
+            // facingMode 'exact': kalau HP cuma punya satu kamera, permintaan
+            // ditolak (OverconstrainedError) dan stream lama tetap jalan —
+            // tanpa 'exact', browser diam-diam mengembalikan kamera yang sama.
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: next } } })
+              .then(function (stream) {
+                // Hentikan stream lama SETELAH stream baru didapat, supaya
+                // panel tidak sempat kosong kalau permintaan baru gagal.
+                if (prevStream) prevStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                cameraStream = stream;
+                cameraFacingMode = next;
+                if (cameraVideo) cameraVideo.srcObject = stream;
+                cameraSwitching = false;
+                updateSwitchBtn();
+              })
+              .catch(function () {
+                cameraSwitching = false;
+                addSystem('Kamera ' + (next === 'environment' ? 'belakang' : 'depan') + ' tidak tersedia di HP ini.', true);
+                if (cameraVideo && cameraStream) cameraVideo.srcObject = cameraStream;
+              });
+          };
+          if (cameraRecording) {
+            // Hentikan dulu rekamannya (onstop menampilkan hasil videonya),
+            // baru ganti kamera supaya data rekaman sempat tersimpan.
+            stopCameraRecording();
+            setTimeout(doSwitch, 500);
+          } else {
+            doSwitch();
+          }
         }
         function takePhoto() {
           if (!cameraVideo || !cameraVideo.videoWidth) {
@@ -1501,10 +1567,15 @@
           }, 200);
         }
         if (cameraSnapBtn) cameraSnapBtn.addEventListener("click", function () { takePhoto(); });
+        if (cameraSwitchBtn) cameraSwitchBtn.addEventListener("click", function () { switchCamera(); });
         if (cameraCloseBtn) cameraCloseBtn.addEventListener("click", function () { closeCamera(); });
 
-        /* ---------- Rekam video (MediaRecorder di stream kamera) ---------- */
-        function startRecording() {
+        /* ---------- Rekam video (MediaRecorder di stream kamera) ----------
+           NAMA FUNGSI SENGAJA BERBEDA dari rekam suara (startRecording /
+           stopRecording di atas): deklarasi fungsi dengan nama yang sama
+           dalam satu IIFE akan saling menimpa — versi kamera yang menang
+           dan tombol mic manual malah membuka kamera. */
+        function startCameraRecording() {
           if (cameraRecording) return;
           if (typeof MediaRecorder === "undefined") {
             addSystem("Perekaman video tidak didukung di browser ini.", true);
@@ -1519,7 +1590,7 @@
               tries++;
               if ((cameraStream && cameraVideo && cameraVideo.videoWidth) || tries >= 25) {
                 clearInterval(w);
-                if (cameraStream) startRecording();
+                if (cameraStream) startCameraRecording();
                 else addSystem("Kamera belum siap — coba lagi sebentar lagi.", true);
               }
             }, 200);
@@ -1539,7 +1610,7 @@
             addSystem("Perekaman video tidak didukung di browser ini.", true);
           }
         }
-        function stopRecording() {
+        function stopCameraRecording() {
           if (!cameraRecording || !cameraRecorder) return;
           try { cameraRecorder.stop(); } catch (e) {}
           cameraRecording = false;
@@ -1577,8 +1648,8 @@
           }
         }
         if (cameraRecBtn) cameraRecBtn.addEventListener("click", function () {
-          if (cameraRecording) stopRecording();
-          else startRecording();
+          if (cameraRecording) stopCameraRecording();
+          else startCameraRecording();
         });
 
         function wakeNow() {

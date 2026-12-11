@@ -617,6 +617,16 @@
         var retryTimerId = null;
         var retryLoopActive = false;
         var retryStartedAt = 0;
+        // Masa tenggang putus singkat: spanduk offline + tombol Coba Lagi
+        // BARU muncul kalau koneksi belum kembali setelah 10 detik.
+        // Putus singkat (batas sesi ~10 menit / jeda jaringan) biasanya
+        // kembali dalam hitungan detik — spanduk yang langsung muncul
+        // membuat pemilik mengira Nadia mati dan mengetuk Coba Lagi,
+        // padahal sambungan sedang pulih sendiri.
+        var OFFLINE_GRACE_MS = 10000;
+        var offlineGraceTimerId = null;
+        var retryQuiet = false; // retry diam-diam selama masa tenggang (tanpa spanduk)
+        var offlineShown = false; // spanduk offline sudah tampil karena masa tenggang habis
 
         var mediaRecorder = null;
         var mediaStream = null;
@@ -756,6 +766,15 @@
 
         /* ---------- WebSocket ---------- */
         function connectWS() {
+          // Sudah tersambung di socket ini: jangan ganggu sesi Live yang
+          // sedang berjalan. Socket lama yang tertinggal (mis. percobaan
+          // sambung sebelumnya) ditutup diam-diam — handler-nya dimatikan
+          // dulu supaya penutupannya tidak memicu logika putus / spanduk.
+          if (ws && connected && ws.readyState === WebSocket.OPEN) return;
+          if (ws) {
+            try { ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.onopen = null; ws.close(); } catch (e) {}
+            ws = null;
+          }
           try {
             ws = new WebSocket(WS_URL);
           } catch (e) {
@@ -780,6 +799,7 @@
             switch (msg.type) {
               case "ready":
                 connected = true;
+                clearOfflineGrace();
                 banner.classList.remove("show");
                 awake = !wakeMode;
                 applyState("IDLE");
@@ -981,13 +1001,19 @@
             if (memoRecording) stopVoiceMemoRecording();
             refreshControls();
             if (wasConnected) {
+              // Putus setelah tersambung: tampilkan status halus dulu dan
+              // sambung ulang diam-diam; spanduk offline + tombol Coba
+              // Lagi baru muncul kalau belum kembali setelah 10 detik
+              // (scheduleOfflineBanner). Kalau kembali sebelum itu,
+              // status kembali normal tanpa spanduk pernah muncul.
               retryLoopActive = false;
               clearRetryTimer();
-              retryBtn.style.display = "";
-              setConn("err", "Terputus");
-              setStatus("Koneksi terputus.", false);
-              addSystem("Koneksi ke server Nadia terputus. Ketuk Coba Lagi untuk menyambung ulang.");
-              banner.classList.add("show");
+              retryBtn.style.display = "none";
+              banner.classList.remove("show");
+              setConn("off", "Menyambung ulang…");
+              setStatus("Menyambung ulang…", false);
+              scheduleOfflineBanner();
+              startRetryLoop(true);
             } else {
               onBackendDown();
             }
@@ -1000,7 +1026,32 @@
         function clearRetryTimer() {
           if (retryTimerId) { clearTimeout(retryTimerId); retryTimerId = null; }
         }
+        function clearOfflineGrace() {
+          if (offlineGraceTimerId) { clearTimeout(offlineGraceTimerId); offlineGraceTimerId = null; }
+          retryQuiet = false;
+          offlineShown = false;
+        }
+        // Jadwalkan spanduk offline setelah masa tenggang: kalau koneksi
+        // sudah kembali sebelum itu, timer dibatalkan (ready /
+        // checkAndConnect / health sukses) dan spanduk tidak pernah muncul.
+        function scheduleOfflineBanner() {
+          clearOfflineGrace();
+          retryQuiet = true;
+          offlineGraceTimerId = setTimeout(function () {
+            offlineGraceTimerId = null;
+            retryQuiet = false;
+            if (connected) return; // sudah kembali sebelum 10 detik
+            offlineShown = true;
+            setConn("err", "Terputus");
+            setStatus("Koneksi terputus.", false);
+            addSystem("Koneksi ke server Nadia terputus. Ketuk Coba Lagi untuk menyambung ulang.");
+            banner.classList.add("show");
+            retryBtn.style.display = "";
+          }, OFFLINE_GRACE_MS);
+        }
         function showRetryExhausted() {
+          clearOfflineGrace();
+          offlineShown = true;
           retryLoopActive = false;
           clearRetryTimer();
           connected = false;
@@ -1020,10 +1071,18 @@
             showRetryExhausted();
             return;
           }
-          setConn("off", "Mencoba lagi…");
-          setStatus("Mencoba menghubungkan lagi…", false);
-          banner.classList.add("show");
-          retryBtn.style.display = "none";
+          // Selama masa tenggang (retryQuiet): sambung ulang diam-diam —
+          // jangan tampilkan spanduk / ubah status "Menyambung ulang…".
+          if (!retryQuiet) {
+            setConn("off", "Mencoba lagi…");
+            setStatus("Mencoba menghubungkan lagi…", false);
+            banner.classList.add("show");
+          }
+          // Tombol Coba Lagi: sembunyikan selama masa tenggang; kalau
+          // spanduk sudah tampil karena masa tenggang habis, biarkan
+          // tombol terlihat supaya pemilik bisa mengetuknya kapan saja —
+          // jangan disembunyikan lagi oleh retry berikutnya.
+          retryBtn.style.display = (retryQuiet || !offlineShown) ? "none" : "";
           retryTimerId = setTimeout(function () {
             retryTimerId = null;
             if (!retryLoopActive) return;
@@ -1034,24 +1093,28 @@
             attemptHealthCheck();
           }, RETRY_INTERVAL_MS);
         }
-        function startRetryLoop() {
+        function startRetryLoop(quiet) {
           connected = false;
           busy = false;
           stopAutoMic();
           stopWakeListening();
           refreshControls();
           if (retryLoopActive) {
-            setConn("off", "Mencoba lagi…");
-            setStatus("Mencoba menghubungkan lagi…", false);
-            banner.classList.add("show");
+            if (!quiet) {
+              setConn("off", "Mencoba lagi…");
+              setStatus("Mencoba menghubungkan lagi…", false);
+              banner.classList.add("show");
+            }
             retryBtn.style.display = "none";
             return;
           }
           retryLoopActive = true;
           retryStartedAt = Date.now();
-          setConn("off", "Mencoba lagi…");
-          setStatus("Mencoba menghubungkan lagi…", false);
-          banner.classList.add("show");
+          if (!quiet) {
+            setConn("off", "Mencoba lagi…");
+            setStatus("Mencoba menghubungkan lagi…", false);
+            banner.classList.add("show");
+          }
           retryBtn.style.display = "none";
           scheduleNextRetry();
         }
@@ -1075,6 +1138,7 @@
               if (data && data.ok === false) throw new Error("health not ok");
               retryLoopActive = false;
               clearRetryTimer();
+              clearOfflineGrace();
               retryBtn.style.display = "";
               banner.classList.remove("show");
               connectWS();
@@ -1093,6 +1157,20 @@
             });
         }
         function checkAndConnect() {
+          // Sudah tersambung (mis. spanduk sempat terlihat sesaat setelah
+          // pulih, atau ketukan ganda): JANGAN sambung ulang — membuka WS
+          // baru akan menutup sesi Live yang sedang berjalan di koneksi
+          // lama. Cukup sembunyikan spanduk dan kembalikan status normal.
+          if (connected && ws && ws.readyState === WebSocket.OPEN) {
+            clearOfflineGrace();
+            banner.classList.remove("show");
+            retryBtn.style.display = "none";
+            setConn("on", "Terhubung");
+            applyState("IDLE");
+            refreshControls();
+            return;
+          }
+          clearOfflineGrace();
           clearRetryTimer();
           retryLoopActive = false;
           retryStartedAt = 0;

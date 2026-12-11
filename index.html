@@ -426,7 +426,7 @@
       <div class="empty" id="emptyState">
         <img class="nadia-hero" src="nadia-portrait.webp" alt="Foto Nadia">
         <p class="big">Halo, saya Nadia</p>
-        <p>Mode Otomatis menyala — bicara saja kapan pun, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Sambungkan kacamata Bluetooth supaya suara keluar di sana. Kalau mau cara lama, matikan saklar Otomatis lalu ketuk tombol mic.</p>
+        <p>Mode Panggil 'Nadia' menyala — panggil 'Nadia' lalu tanyakan apa saja, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Sambungkan kacamata Bluetooth supaya suara keluar di sana. Kalau mau cara lama, matikan saklar Panggil 'Nadia' lalu bicara kapan pun atau ketuk tombol mic.</p>
       </div>
     </main>
 
@@ -474,7 +474,7 @@
         <button id="locBtn" type="button" aria-label="Kirim lokasiku ke Nadia" title="Kirim lokasiku">📍</button>
         <button id="sendBtn" type="submit" disabled>Kirim</button>
       </form>
-      <p class="hint" id="hintText">Mode Otomatis menyala: bicara saja kapan pun — rekaman terkirim sendiri setelah kamu diam ±1 detik, Nadia menjawab dengan suara lalu mendengarkan lagi. Selagi Nadia berpikir atau berbicara, mic berhenti dulu supaya suaranya tidak ikut terekam.</p>
+      <p class="hint" id="hintText">Mode Panggil 'Nadia' menyala: Nadia diam sampai dipanggil namanya — bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' atau 'lanjut nanti' untuk berhenti ngobrol.</p>
     </div>
 
     <audio id="player" preload="auto" style="display:none"></audio>
@@ -708,6 +708,30 @@
                 }
                 currentNadiaBubble = null;
                 goStandby();
+                break;
+              case "open_url":
+                if (msg.text) {
+                  var b = addBubble("nadia", msg.text);
+                  // Tautan yang bisa diketuk: window.open dari handler pesan
+                  // WebSocket sering diblokir pemblokir pop-up di HP, jadi
+                  // balon selalu membawa tautan yang sama (ketukan pengguna
+                  // selalu diizinkan browser).
+                  if (msg.url) {
+                    var a = document.createElement("a");
+                    a.href = msg.url;
+                    a.target = "_blank";
+                    a.rel = "noopener";
+                    a.textContent = "Buka di " + (msg.platform === "spotify" ? "Spotify" : "YouTube") + " \u2197";
+                    a.style.display = "block";
+                    a.style.marginTop = "6px";
+                    a.style.color = "#7dd3fc";
+                    a.style.textDecoration = "underline";
+                    b.appendChild(a);
+                  }
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                if (msg.url) { try { window.open(msg.url, "_blank"); } catch (e) {} }
                 break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
@@ -1050,6 +1074,7 @@
         var VAD_ECHO_GUARD_MS = 400;       // ignore mic briefly after Nadia speaks
 
         var HINT_AUTO = "Mode Otomatis menyala: bicara saja kapan pun — rekaman terkirim sendiri setelah kamu diam ±1 detik, Nadia menjawab dengan suara lalu mendengarkan lagi. Selagi Nadia berpikir atau berbicara, mic berhenti dulu supaya suaranya tidak ikut terekam.";
+        var HINT_WAKE = "Mode Panggil 'Nadia' menyala: Nadia diam sampai dipanggil namanya — bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' atau 'lanjut nanti' untuk berhenti ngobrol.";
         var HINT_MANUAL = "Ketuk mic sekali untuk mulai bicara, ketuk lagi untuk mengirim. Selagi Nadia berpikir atau berbicara, mic berhenti dulu supaya suaranya tidak ikut terekam.";
 
         function autoCanListen() {
@@ -1219,7 +1244,7 @@
         autoToggle.addEventListener("click", function () {
           autoMode = !autoMode;
           autoToggle.setAttribute("aria-checked", autoMode ? "true" : "false");
-          hintText.textContent = autoMode ? HINT_AUTO : HINT_MANUAL;
+          hintText.textContent = wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL);
           if (autoMode) {
             startAutoMic();
             updateAutoStatus();
@@ -1373,6 +1398,7 @@
           wakeMode = on;
           try { localStorage.setItem("nadiaWakeMode", on ? "1" : "0"); } catch (e) {}
           if (wakeToggle) wakeToggle.setAttribute("aria-checked", on ? "true" : "false");
+          hintText.textContent = on ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL);
           if (on) {
             awake = false;
             stopAutoMic();
@@ -1399,7 +1425,7 @@
         }, true);
 
         /* ---------- go ---------- */
-        hintText.textContent = HINT_AUTO;
+        hintText.textContent = wakeMode ? HINT_WAKE : HINT_AUTO;
         refreshControls();
         checkAndConnect();
       })();

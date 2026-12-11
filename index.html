@@ -537,6 +537,15 @@
           <span class="knob"></span>
         </button>
       </div>
+      <div class="auto-row">
+        <div class="auto-label">
+          <span class="auto-title">Mode Live</span>
+          <span class="auto-sub">Ngobrol langsung — jawabannya mengalir</span>
+        </div>
+        <button class="switch" id="liveToggle" type="button" role="switch" aria-checked="false" aria-label="Mode suara realtime">
+          <span class="knob"></span>
+        </button>
+      </div>
       <div class="mic-row">
         <button id="micBtn" type="button" disabled aria-label="Mulai bicara">
           <svg id="micIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -665,11 +674,11 @@
           statusText.id = "statusText";
         }
         function refreshControls() {
-          var canTalk = connected && !busy;
-          micBtn.disabled = !canTalk && !recording && !autoRecording && !memoRecording;
+          var canTalk = connected && (!busy || liveMode);
+          micBtn.disabled = !canTalk && !recording && !autoRecording && !memoRecording && !liveMode;
           textInput.disabled = !canTalk;
           sendBtn.disabled = !canTalk;
-          micBtn.setAttribute("aria-label", memoRecording ? "Berhenti merekam suara" : (recording || autoRecording) ? "Kirim rekaman" : "Mulai bicara");
+          micBtn.setAttribute("aria-label", liveMode ? "Matikan Mode Live" : memoRecording ? "Berhenti merekam suara" : (recording || autoRecording) ? "Kirim rekaman" : "Mulai bicara");
         }
 
         /* ---------- state from server ---------- */
@@ -686,7 +695,8 @@
           busy = state !== "IDLE" && state !== "LISTENING";
           if (!recording && !autoRecording && !memoRecording) {
             if (state === "IDLE") {
-              if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nadia'…", false);
+              if (liveMode) setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
+              else if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nadia'…", false);
               else if (autoMode) setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
               else setStatus(STATE_LABELS.IDLE, false);
             } else {
@@ -774,7 +784,8 @@
                 awake = !wakeMode;
                 applyState("IDLE");
                 refreshControls();
-                if (wakeMode) startWakeListening();
+                if (liveMode) setLiveMode(true);
+                else if (wakeMode) startWakeListening();
                 else startAutoMic();
                 break;
               case "state":
@@ -919,6 +930,30 @@
                 currentNadiaBubble = null;
                 stopLiveView();
                 break;
+              case "live_audio":
+                if (msg.base64) enqueueLiveAudio(msg.base64);
+                break;
+              case "live_interrupt":
+                // Nadia dipotong di tengah bicara: buang audio yang sudah
+                // dijadwalkan supaya tidak terdengar jawaban basi.
+                flushLivePlayback();
+                break;
+              case "live_ready":
+                liveActive = true;
+                setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
+                refreshControls();
+                break;
+              case "live_closed":
+                liveActive = false;
+                if (msg.reason === "command") addSystem("Mode Live dimatikan — perintah itu dijalankan lewat jalur biasa.", false);
+                else if (msg.reason === "dropped") addSystem("Mode Live terputus — kembali ke mode biasa.", true);
+                setLiveMode(false);
+                break;
+              case "live_error":
+                liveActive = false;
+                addSystem(msg.message || "Mode Live gagal dimulai.", true);
+                setLiveMode(false);
+                break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
                 currentNadiaBubble = null;
@@ -931,6 +966,7 @@
             var wasConnected = connected;
             connected = false;
             busy = false;
+            if (liveMode) setLiveMode(false, true);
             stopLiveView();
             stopAutoMic();
             stopWakeListening();
@@ -1214,6 +1250,7 @@
           refreshControls();
         }
         function startVoiceMemoRecording() {
+          if (liveMode) setLiveMode(false, true);
           if (memoRecording) { addSystem("Sedang merekam suara."); return; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
             addSystem("Browser ini tidak mendukung perekaman suara.", true);
@@ -1316,6 +1353,7 @@
         });
 
         micBtn.addEventListener("click", function () {
+          if (liveMode) { setLiveMode(false); return; }
           if (memoRecording) { stopVoiceMemoRecording(); return; }
           if (autoRecording) { stopAutoRecording(true); return; }
           if (wakeMode && !awake) {
@@ -1338,8 +1376,20 @@
           return true;
         }
         function sendText(text) {
-          if (!text || !connected || busy) return false;
+          if (!text || !connected) return false;
           if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+          // Mode Live: pertanyaan foto/video tidak bisa lewat Live (butuh
+          // lampiran foto) — matikan Live dulu, lalu kirim lewat jalur
+          // biasa (foto dikirim dulu seperti biasa).
+          if ((PHOTO_Q_RE.test(text) || VIDEO_Q_RE.test(text)) && liveMode) setLiveMode(false);
+          // Mode Live: teks ketik dijawab lewat suara Live (bukan jalur
+          // turn-based) — boleh diketik walau Nadia sedang bicara.
+          if (liveMode && liveActive) {
+            ws.send(JSON.stringify({ type: "live_text", text: text }));
+            addBubble("user", text);
+            return true;
+          }
+          if (busy) return false;
           // Pertanyaan tentang foto terakhir: kirim dulu fotonya (photo),
           // lalu turn teksnya — urutan WS terjaga, server melampirkan foto
           // itu ke giliran ini saja. Tanpa foto -> jangan kirim turn.
@@ -1418,11 +1468,12 @@
 
         function autoCanListen() {
           return autoMode && connected && !busy && !recording &&
-                 !audioPlaying && audioQueue.length === 0 &&
+                 !audioPlaying && audioQueue.length === 0 && !liveMode &&
                  (!wakeMode || awake);
         }
 
         function updateAutoStatus() {
+          if (liveMode) return;
           if (autoRecording || recording || memoRecording) return;
           if (serverState === "IDLE" && !busy) {
             if (wakeMode && !awake && connected) {
@@ -1436,7 +1487,7 @@
         }
 
         function startAutoMic() {
-          if (!autoMode || autoStream || memoRecording) return;
+          if (!autoMode || autoStream || memoRecording || liveMode) return;
           if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
@@ -1583,7 +1634,7 @@
         autoToggle.addEventListener("click", function () {
           autoMode = !autoMode;
           autoToggle.setAttribute("aria-checked", autoMode ? "true" : "false");
-          hintText.textContent = wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL);
+          hintText.textContent = liveMode ? HINT_LIVE : (wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
           if (autoMode) {
             startAutoMic();
             updateAutoStatus();
@@ -2193,6 +2244,7 @@
         }
 
         function goStandby() {
+          if (liveMode) setLiveMode(false, true);
           if (!wakeMode) { awake = true; updateAutoStatus(); return; }
           awake = false;
           stopAutoMic();
@@ -2263,7 +2315,7 @@
         }
 
         function startWakeListening() {
-          if (!wakeMode || awake || !connected || memoRecording) return;
+          if (!wakeMode || awake || !connected || memoRecording || liveMode) return;
           var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) {
             if (!wakeUnsupportedShown) {
@@ -2292,7 +2344,7 @@
           wakeMode = on;
           try { localStorage.setItem("nadiaWakeMode", on ? "1" : "0"); } catch (e) {}
           if (wakeToggle) wakeToggle.setAttribute("aria-checked", on ? "true" : "false");
-          hintText.textContent = on ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL);
+          hintText.textContent = liveMode ? HINT_LIVE : (on ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
           if (on) {
             awake = false;
             stopAutoMic();
@@ -2314,12 +2366,267 @@
           });
         }
 
+        /* ---------- Mode Live (suara realtime Gemini Live) ----------
+           Satu sesi audio dua arah: mic -> server -> Gemini Live -> suara
+           Nadia mengalir (PCM 24 kHz), bisa dipotong di tengah bicara
+           (barge-in). Mic ditangkap sebagai PCM 16 kHz (AudioWorklet;
+           kalau tidak didukung, ScriptProcessor) dan dikirim lewat WS
+           yang sudah ada sebagai {type:'live_audio', data: base64}.
+           Suara Nadia datang sebagai {type:'live_audio'} lalu diputar
+           lewat AudioContext dengan jitter buffer; saat
+           {type:'live_interrupt'} tiba, antrean putar dibuang supaya
+           tidak terdengar audio basi.
+           Satu mic tidak bisa dipakai dua hal sekaligus: Mode Live
+           dijeda saat rekam memo / rekam turn manual / kamera video
+           jalan (lihat setLiveMode + pemanggilnya), dan TIDAK otomatis
+           nyala lagi setelahnya — ketuk lagi saklarnya. Pertanyaan
+           foto/video juga mematikan Live (butuh lampiran foto, lihat
+           sendText). Default MATI supaya perilaku lama tidak berubah. */
+        var liveToggle = document.getElementById("liveToggle");
+        var liveMode = false;              // saklar Mode Live (persisted)
+        var liveActive = false;            // sesi Live di server sudah terbuka
+        var liveStream = null;             // MediaStream mic Live
+        var liveCtx = null;                // AudioContext tangkap (laju HP, biasanya 48 kHz)
+        var liveWorkletNode = null;
+        var liveProcNode = null;
+        var liveCapBuf = [];               // Float32 terkumpul, menunggu ~100 ms
+        var liveCapLen = 0;
+        var livePlaybackCtx = null;        // AudioContext putar (buffer 24 kHz)
+        var livePlayQueue = [];            // Float32Array antrean putar
+        var livePlaySources = [];          // sumber yang sudah dijadwalkan (untuk flush)
+        var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
+        var livePlayTimer = null;          // scheduler antrean putar
+        var liveUnsupportedShown = false;
+        try {
+          if (localStorage.getItem("nadiaLiveMode") === "1") liveMode = true;
+        } catch (e) { /* localStorage tidak tersedia */ }
+        if (liveToggle) liveToggle.setAttribute("aria-checked", liveMode ? "true" : "false");
+
+        var HINT_LIVE = "Mode Live aktif — bicara saja, Nadia menjawab langsung. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+
+        // Turunkan sampel Float32 dari laju HP (mis. 48 kHz) ke 16 kHz mono
+        // PCM16 (format yang diminta Live API). Interpolasi linear; fungsi
+        // murni supaya bisa diuji dari luar.
+        function downsampleTo16k(input, inputRate) {
+          var outLen = Math.max(1, Math.floor(input.length * 16000 / inputRate));
+          var out = new Int16Array(outLen);
+          for (var i = 0; i < outLen; i++) {
+            var pos = i * inputRate / 16000;
+            var idx = Math.floor(pos);
+            var frac = pos - idx;
+            var a = input[idx] || 0;
+            var b = input[Math.min(idx + 1, input.length - 1)] || 0;
+            var v = a + (b - a) * frac;
+            if (v > 1) v = 1; if (v < -1) v = -1;
+            out[i] = Math.round(v * 32767);
+          }
+          return out;
+        }
+        function pcm16ToBase64(pcm) {
+          var bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.length * 2);
+          var bin = "";
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin);
+        }
+        function base64ToFloat32(b64) {
+          var bin = atob(b64);
+          var n = Math.floor(bin.length / 2);
+          var out = new Float32Array(n);
+          for (var i = 0; i < n; i++) {
+            var lo = bin.charCodeAt(i * 2);
+            var hi = bin.charCodeAt(i * 2 + 1);
+            var v = lo | (hi << 8);
+            if (v >= 32768) v -= 65536;
+            out[i] = v / 32768;
+          }
+          return out;
+        }
+
+        function sendLivePcm(float32) {
+          if (!liveMode || !liveActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+          // Kumpulkan ~100 ms dulu supaya tidak membanjiri WS dengan paket 2,6 ms.
+          liveCapBuf.push(float32);
+          liveCapLen += float32.length;
+          var need = Math.floor((liveCtx ? liveCtx.sampleRate : 48000) * 0.1);
+          if (liveCapLen < need) return;
+          var all = new Float32Array(liveCapLen);
+          var off = 0;
+          for (var i = 0; i < liveCapBuf.length; i++) { all.set(liveCapBuf[i], off); off += liveCapBuf[i].length; }
+          liveCapBuf = []; liveCapLen = 0;
+          var pcm = downsampleTo16k(all, liveCtx ? liveCtx.sampleRate : 48000);
+          try { ws.send(JSON.stringify({ type: "live_audio", data: pcm16ToBase64(pcm) })); } catch (e) { /* WS putus */ }
+        }
+
+        function startLiveProcessorFallback(src) {
+          // ScriptProcessor (deprecated tapi ada di semua browser): cadangan
+          // kalau AudioWorklet tidak didukung.
+          try {
+            if (!liveCtx) return;
+            if (!src) { src = liveCtx.createMediaStreamSource(liveStream); }
+            liveProcNode = liveCtx.createScriptProcessor(4096, 1, 1);
+            var mute = liveCtx.createGain(); mute.gain.value = 0;
+            liveProcNode.onaudioprocess = function (e) { sendLivePcm(e.inputBuffer.getChannelData(0)); };
+            src.connect(liveProcNode);
+            liveProcNode.connect(mute);
+            mute.connect(liveCtx.destination);
+          } catch (e) { /* tangkap gagal — Live tidak jalan tanpa mic */ }
+        }
+
+        function startLiveCapture() {
+          if (liveStream) return;
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            if (!liveUnsupportedShown) {
+              liveUnsupportedShown = true;
+              addSystem("Browser ini tidak mendukung Mode Live (butuh akses microphone).", true);
+            }
+            return;
+          }
+          navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } })
+            .then(function (stream) {
+              if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+              liveStream = stream;
+              try {
+                var AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) throw new Error("no AudioContext");
+                liveCtx = new AC();
+                if (liveCtx.state === "suspended") liveCtx.resume();
+                var src = liveCtx.createMediaStreamSource(stream);
+                // AudioWorklet (modern): prosesor kecil di-inline lewat Blob
+                // URL supaya tidak perlu file worklet terpisah.
+                var code = "class N extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('nadia-live-in',N);";
+                var url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+                liveCtx.audioWorklet.addModule(url).then(function () {
+                  if (!liveMode || !liveStream) return;
+                  liveWorkletNode = new AudioWorkletNode(liveCtx, "nadia-live-in");
+                  liveWorkletNode.port.onmessage = function (e) { sendLivePcm(e.data); };
+                  src.connect(liveWorkletNode);
+                }).catch(function () { startLiveProcessorFallback(src); });
+              } catch (e) { startLiveProcessorFallback(null); }
+            })
+            .catch(function () {
+              addSystem("Izin mic ditolak — Mode Live butuh akses microphone.", true);
+              setLiveMode(false);
+            });
+        }
+
+        function stopLiveCapture() {
+          if (liveWorkletNode) { try { liveWorkletNode.disconnect(); liveWorkletNode.port.onmessage = null; } catch (e) {} liveWorkletNode = null; }
+          if (liveProcNode) { try { liveProcNode.disconnect(); liveProcNode.onaudioprocess = null; } catch (e) {} liveProcNode = null; }
+          if (liveCtx) { try { liveCtx.close(); } catch (e) {} liveCtx = null; }
+          if (liveStream) { liveStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); liveStream = null; }
+          liveCapBuf = []; liveCapLen = 0;
+        }
+
+        function livePlaybackContext() {
+          if (livePlaybackCtx) return livePlaybackCtx;
+          try {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            livePlaybackCtx = new AC({ sampleRate: 24000 });
+            if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
+          } catch (e) { livePlaybackCtx = null; }
+          return livePlaybackCtx;
+        }
+        function enqueueLiveAudio(b64) {
+          if (muted) return;
+          var ctx = livePlaybackContext();
+          if (!ctx) return;
+          var f32;
+          try { f32 = base64ToFloat32(b64); } catch (e) { return; }
+          if (!f32.length) return;
+          livePlayQueue.push(f32);
+          if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);
+          scheduleLivePlayback();
+        }
+        function scheduleLivePlayback() {
+          var ctx = livePlaybackCtx;
+          if (!ctx || !livePlayQueue.length) return;
+          if (ctx.state === "suspended") ctx.resume();
+          // Jitter buffer: mulai putar ~120 ms setelah chunk pertama tiba.
+          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.12;
+          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.3) {
+            var chunk = livePlayQueue.shift();
+            var buf = ctx.createBuffer(1, chunk.length, 24000);
+            buf.getChannelData(0).set(chunk);
+            var src = ctx.createBufferSource();
+            src.buffer = buf;
+            src.connect(ctx.destination);
+            try { src.start(livePlayTime); } catch (e) { continue; }
+            livePlaySources.push(src);
+            src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
+            livePlayTime += chunk.length / 24000;
+          }
+          if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; }
+        }
+        function flushLivePlayback() {
+          livePlayQueue = [];
+          livePlayTime = 0;
+          var srcs = livePlaySources.slice();
+          livePlaySources = [];
+          srcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });
+        }
+
+        function restoreListening() {
+          if (!connected) return;
+          if (wakeMode) {
+            awake = false;
+            startWakeListening();
+            setStatus("Menunggu dipanggil 'Nadia'…", false);
+          } else if (autoMode) {
+            startAutoMic();
+            updateAutoStatus();
+          } else {
+            setStatus(STATE_LABELS.IDLE, false);
+          }
+          refreshControls();
+        }
+
+        // noRestore = true: matikan Live tanpa menghidupkan lagi pendengar
+        // lama (dipakai goStandby / memo / ws.onclose — mereka mengatur
+        // pendengar sendiri setelahnya).
+        function setLiveMode(on, noRestore) {
+          liveMode = on;
+          try { localStorage.setItem("nadiaLiveMode", on ? "1" : "0"); } catch (e) {}
+          if (liveToggle) liveToggle.setAttribute("aria-checked", on ? "true" : "false");
+          hintText.textContent = on ? HINT_LIVE : (wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
+          if (on) {
+            awake = true;
+            if (!connected) { addSystem("Belum terhubung — Mode Live akan menyala setelah tersambung.", false); return; }
+            // Satu mic: matikan pendengar lain (wake-word + VAD + rekam manual).
+            stopWakeListening();
+            stopAutoMic();
+            if (recording) stopRecording(false);
+            if (memoRecording) stopVoiceMemoRecording();
+            flushLivePlayback();
+            liveActive = false;
+            startLiveCapture();
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_start" }));
+            setStatus("Mode Live — menyambungkan…", true);
+          } else {
+            var wasActive = liveActive;
+            liveActive = false;
+            stopLiveCapture();
+            flushLivePlayback();
+            if (wasActive && ws && ws.readyState === WebSocket.OPEN) {
+              try { ws.send(JSON.stringify({ type: "live_stop" })); } catch (e) {}
+            }
+            if (!noRestore) restoreListening();
+          }
+          refreshControls();
+        }
+
+        if (liveToggle) {
+          liveToggle.addEventListener("click", function () {
+            setLiveMode(!liveMode);
+          });
+        }
+
         document.addEventListener("pointerdown", function () {
           if (autoCtx && autoCtx.state === "suspended") autoCtx.resume();
         }, true);
 
         /* ---------- go ---------- */
-        hintText.textContent = wakeMode ? HINT_WAKE : HINT_AUTO;
+        hintText.textContent = liveMode ? HINT_LIVE : (wakeMode ? HINT_WAKE : HINT_AUTO);
         refreshControls();
         checkAndConnect();
       })();

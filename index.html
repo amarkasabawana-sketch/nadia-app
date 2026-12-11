@@ -72,9 +72,11 @@
         margin: 2px 0 0;
         font-size: 12.5px;
         color: var(--text-dim);
-        white-space: nowrap;
+        line-height: 1.35;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
         overflow: hidden;
-        text-overflow: ellipsis;
       }
       /* ---------- Foto Nadia (animasi hidup: napas + cahaya saat bicara) ---------- */
       .nadia-face {
@@ -336,10 +338,10 @@
       .mic-row {
         display: flex;
         justify-content: center;
-        padding: 6px 0 12px;
+        padding: 4px 0 8px;
       }
       #micBtn {
-        width: 92px; height: 92px;
+        width: 72px; height: 72px;
         border-radius: 50%;
         border: 0;
         background: var(--accent-deep);
@@ -350,7 +352,7 @@
         transition: transform .12s ease, background .15s ease, opacity .15s ease;
         touch-action: manipulation;
       }
-      #micBtn svg { width: 40px; height: 40px; }
+      #micBtn svg { width: 32px; height: 32px; }
       #micBtn:active { transform: scale(.96); }
       #micBtn.recording {
         background: var(--accent);
@@ -414,7 +416,7 @@
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 2px 2px 12px;
+        padding: 0 2px 8px;
       }
       .auto-label { flex: 1 1 auto; min-width: 0; }
       .auto-title { display: block; font-size: 15px; font-weight: 700; }
@@ -520,7 +522,7 @@
       <div class="auto-row">
         <div class="auto-label">
           <span class="auto-title">Otomatis</span>
-          <span class="auto-sub">Bicara saja — Nadia mendengarkan &amp; menjawab sendiri, tanpa tekan tombol</span>
+          <span class="auto-sub">Bicara saja — Nadia menjawab sendiri</span>
         </div>
         <button class="switch" id="autoToggle" type="button" role="switch" aria-checked="true" aria-label="Mode bicara otomatis">
           <span class="knob"></span>
@@ -529,7 +531,7 @@
       <div class="auto-row">
         <div class="auto-label">
           <span class="auto-title">Panggil 'Nadia'</span>
-          <span class="auto-sub">Nadia diam sampai dipanggil namanya — bilang 'stop' atau 'lanjut nanti' untuk berhenti</span>
+          <span class="auto-sub">Diam sampai dipanggil namanya</span>
         </div>
         <button class="switch" id="wakeToggle" type="button" role="switch" aria-checked="true" aria-label="Mode panggil Nadia">
           <span class="knob"></span>
@@ -551,7 +553,7 @@
         <button id="locBtn" type="button" aria-label="Kirim lokasiku ke Nadia" title="Kirim lokasiku">📍</button>
         <button id="sendBtn" type="submit" disabled>Kirim</button>
       </form>
-      <p class="hint" id="hintText">Mode Panggil 'Nadia' menyala: Nadia diam sampai dipanggil namanya — bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' atau 'lanjut nanti' untuk berhenti ngobrol.</p>
+      <p class="hint" id="hintText">Bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' / 'lanjut nanti' untuk berhenti.</p>
     </div>
 
     <audio id="player" preload="auto" style="display:none"></audio>
@@ -1410,9 +1412,9 @@
         var VAD_MAX_REC_MS = 60000;
         var VAD_ECHO_GUARD_MS = 400;       // ignore mic briefly after Nadia speaks
 
-        var HINT_AUTO = "Mode Otomatis menyala: bicara saja kapan pun — rekaman terkirim sendiri setelah kamu diam ±1 detik, Nadia menjawab dengan suara lalu mendengarkan lagi. Selagi Nadia berpikir atau berbicara, mic berhenti dulu supaya suaranya tidak ikut terekam.";
-        var HINT_WAKE = "Mode Panggil 'Nadia' menyala: Nadia diam sampai dipanggil namanya — bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' atau 'lanjut nanti' untuk berhenti ngobrol.";
-        var HINT_MANUAL = "Ketuk mic sekali untuk mulai bicara, ketuk lagi untuk mengirim. Selagi Nadia berpikir atau berbicara, mic berhenti dulu supaya suaranya tidak ikut terekam.";
+        var HINT_AUTO = "Bicara saja — Nadia menjawab sendiri. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+        var HINT_WAKE = "Bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+        var HINT_MANUAL = "Ketuk mic untuk bicara, ketuk lagi untuk mengirim. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
 
         function autoCanListen() {
           return autoMode && connected && !busy && !recording &&

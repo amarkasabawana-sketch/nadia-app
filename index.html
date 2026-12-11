@@ -449,6 +449,15 @@
           <span class="knob"></span>
         </button>
       </div>
+      <div class="auto-row">
+        <div class="auto-label">
+          <span class="auto-title">Panggil 'Nadia'</span>
+          <span class="auto-sub">Nadia diam sampai dipanggil namanya — bilang 'stop' atau 'lanjut nanti' untuk berhenti</span>
+        </div>
+        <button class="switch" id="wakeToggle" type="button" role="switch" aria-checked="true" aria-label="Mode panggil Nadia">
+          <span class="knob"></span>
+        </button>
+      </div>
       <div class="mic-row">
         <button id="micBtn" type="button" disabled aria-label="Mulai bicara">
           <svg id="micIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -574,10 +583,12 @@
           if (nadiaFace) nadiaFace.className = "nadia-face" + (state === "SPEAKING" ? " speaking" : state === "LISTENING" ? " listening" : (state === "THINKING" || state === "PROCESSING") ? " thinking" : "");
           busy = state !== "IDLE" && state !== "LISTENING";
           if (!recording && !autoRecording) {
-            if (state === "IDLE" && autoMode) {
-              setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
+            if (state === "IDLE") {
+              if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nadia'…", false);
+              else if (autoMode) setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
+              else setStatus(STATE_LABELS.IDLE, false);
             } else {
-              setStatus(STATE_LABELS[state] || state, state !== "IDLE");
+              setStatus(STATE_LABELS[state] || state, true);
             }
           }
           refreshControls();
@@ -658,9 +669,11 @@
               case "ready":
                 connected = true;
                 banner.classList.remove("show");
+                awake = !wakeMode;
                 applyState("IDLE");
                 refreshControls();
-                startAutoMic();
+                if (wakeMode) startWakeListening();
+                else startAutoMic();
                 break;
               case "state":
                 if (msg.state) applyState(msg.state);
@@ -688,6 +701,14 @@
               case "audio":
                 if (msg.base64) enqueueAudio(msg.base64);
                 break;
+              case "sleep":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                goStandby();
+                break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
                 currentNadiaBubble = null;
@@ -701,6 +722,7 @@
             connected = false;
             busy = false;
             stopAutoMic();
+            stopWakeListening();
             if (recording) stopRecording(false);
             refreshControls();
             if (wasConnected) {
@@ -729,6 +751,7 @@
           connected = false;
           busy = false;
           stopAutoMic();
+          stopWakeListening();
           refreshControls();
           setConn("off", "Server belum aktif");
           setStatus("Backend belum aktif — masih menunggu server", false);
@@ -760,6 +783,7 @@
           connected = false;
           busy = false;
           stopAutoMic();
+          stopWakeListening();
           refreshControls();
           if (retryLoopActive) {
             setConn("off", "Mencoba lagi…");
@@ -957,23 +981,33 @@
 
         micBtn.addEventListener("click", function () {
           if (autoRecording) { stopAutoRecording(true); return; }
+          if (wakeMode && !awake) {
+            wakeNow();
+            if (!autoMode) startRecording();
+            return;
+          }
           if (autoMode) return;
           if (recording) stopRecording(true);
           else startRecording();
         });
 
         /* ---------- text input ---------- */
-        typeForm.addEventListener("submit", function (e) {
-          e.preventDefault();
-          var text = textInput.value.trim();
-          if (!text || !connected || busy) return;
-          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        function sendText(text) {
+          if (!text || !connected || busy) return false;
+          if (!ws || ws.readyState !== WebSocket.OPEN) return false;
           ws.send(JSON.stringify({ type: "text", text: text }));
           addBubble("user", text);
-          textInput.value = "";
           busy = true;
           setStatus("Nadia berpikir…", true);
           refreshControls();
+          return true;
+        }
+        typeForm.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var text = textInput.value.trim();
+          if (!text) return;
+          wakeNow();
+          if (sendText(text)) textInput.value = "";
         });
 
         /* ---------- kirim lokasi ---------- */
@@ -1020,13 +1054,16 @@
 
         function autoCanListen() {
           return autoMode && connected && !busy && !recording &&
-                 !audioPlaying && audioQueue.length === 0;
+                 !audioPlaying && audioQueue.length === 0 &&
+                 (!wakeMode || awake);
         }
 
         function updateAutoStatus() {
           if (autoRecording || recording) return;
           if (serverState === "IDLE" && !busy) {
-            if (autoMode && connected) {
+            if (wakeMode && !awake && connected) {
+              setStatus("Menunggu dipanggil 'Nadia'…", false);
+            } else if (autoMode && connected) {
               setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
             } else if (autoMode) {
               setStatus("Menghubungkan…", false);
@@ -1036,11 +1073,12 @@
 
         function startAutoMic() {
           if (!autoMode || autoStream) return;
+          if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
           navigator.mediaDevices.getUserMedia({ audio: true })
             .then(function (stream) {
-              if (!autoMode) {
+              if (!autoMode || (wakeMode && !awake)) {
                 stream.getTracks().forEach(function (t) { t.stop(); });
                 return;
               }
@@ -1191,6 +1229,170 @@
           }
           refreshControls();
         });
+
+        /* ---------- mode Panggil 'Nadia' (wake word) ---------- */
+        var wakeToggle = document.getElementById("wakeToggle");
+        var wakeMode = true;               // ON by default
+        var awake = true;                  // sedang ngobrol (false = siaga menunggu "Nadia")
+        var wakeRec = null;                // SpeechRecognition siaga
+        var wakeActive = false;            // sedang mendengarkan kata "Nadia"
+        var wakeRestartTimer = null;
+        var wakeSettleTimer = null;
+        var wakePendingText = "";
+        var wakeUnsupportedShown = false;
+        try {
+          if (localStorage.getItem("nadiaWakeMode") === "0") wakeMode = false;
+        } catch (e) { /* localStorage tidak tersedia */ }
+        awake = !wakeMode;
+        if (wakeToggle) wakeToggle.setAttribute("aria-checked", wakeMode ? "true" : "false");
+
+        function speakLocal(text) {
+          if (muted || !text) return;
+          try {
+            if (!("speechSynthesis" in window)) return;
+            var u = new SpeechSynthesisUtterance(text);
+            u.lang = "id-ID";
+            window.speechSynthesis.speak(u);
+          } catch (e) { /* diam saja kalau tidak bisa bicara */ }
+        }
+
+        function wakeNow() {
+          if (!wakeMode || awake) return;
+          awake = true;
+          stopWakeListening();
+          if (autoMode && connected) startAutoMic();
+          updateAutoStatus();
+          refreshControls();
+        }
+
+        function wakeFromSpeech(rest) {
+          wakeNow();
+          if (rest) {
+            sendText(rest);
+          } else {
+            speakLocal("Iya?");
+          }
+        }
+
+        function goStandby() {
+          if (!wakeMode) { awake = true; updateAutoStatus(); return; }
+          awake = false;
+          stopAutoMic();
+          if (recording) stopRecording(false);
+          setStatus("Menunggu dipanggil 'Nadia'…", false);
+          startWakeListening();
+          refreshControls();
+        }
+
+        function finishWake() {
+          if (wakeSettleTimer) { clearTimeout(wakeSettleTimer); wakeSettleTimer = null; }
+          if (!wakeActive || awake) return;
+          wakeActive = false;
+          var text = wakePendingText;
+          var idx = text.toLowerCase().indexOf("nadia");
+          var rest = idx >= 0 ? text.slice(idx + 5).replace(/^[\s,.:;!\-]+/, "").trim() : "";
+          stopWakeListening();
+          wakeFromSpeech(rest);
+        }
+
+        function onWakeResult(ev) {
+          if (!wakeActive || awake) return;
+          var text = "";
+          var allFinal = true;
+          var i;
+          for (i = 0; i < ev.results.length; i++) {
+            text += ev.results[i][0].transcript;
+            if (!ev.results[i].isFinal) allFinal = false;
+          }
+          if (text.toLowerCase().indexOf("nadia") < 0) return;
+          wakePendingText = text;
+          if (allFinal) {
+            finishWake();
+          } else {
+            // Masih bicara: tunggu kalimat selesai (debounce) supaya teks
+            // setelah "Nadia" tidak terpotong di tengah.
+            if (wakeSettleTimer) clearTimeout(wakeSettleTimer);
+            wakeSettleTimer = setTimeout(finishWake, 1500);
+          }
+        }
+
+        function onWakeEnd() {
+          if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nadia..."
+          if (!wakeActive || !wakeMode || awake || !connected) return;
+          if (wakeRestartTimer) return;
+          wakeRestartTimer = setTimeout(function () {
+            wakeRestartTimer = null;
+            if (!wakeActive || !wakeMode || awake || !connected || !wakeRec) return;
+            try { wakeRec.start(); } catch (e) { /* sudah jalan */ }
+          }, 300);
+        }
+
+        function onWakeError(ev) {
+          if (ev && (ev.error === "not-allowed" || ev.error === "service-not-allowed")) {
+            // Izin mic ditolak untuk pengenal suara: berhenti diam-diam.
+            wakeActive = false;
+            if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
+          }
+          // Error lain: onend akan me-restart mendengarkan.
+        }
+
+        function stopWakeListening() {
+          wakeActive = false;
+          if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
+          if (wakeSettleTimer) { clearTimeout(wakeSettleTimer); wakeSettleTimer = null; }
+          if (wakeRec) { try { wakeRec.stop(); } catch (e) {} }
+        }
+
+        function startWakeListening() {
+          if (!wakeMode || awake || !connected) return;
+          var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) {
+            if (!wakeUnsupportedShown) {
+              wakeUnsupportedShown = true;
+              addSystem("Browser ini tidak mendukung mode Panggil 'Nadia' — pakai mode Otomatis atau tombol mic.", false);
+            }
+            setWakeMode(false);
+            return;
+          }
+          wakeActive = true;
+          if (!wakeRec) {
+            try { wakeRec = new SR(); } catch (e) { wakeRec = null; }
+            if (!wakeRec) { wakeActive = false; setWakeMode(false); return; }
+            wakeRec.lang = "id-ID";
+            wakeRec.continuous = true;
+            wakeRec.interimResults = true;
+            wakeRec.onresult = onWakeResult;
+            wakeRec.onend = onWakeEnd;
+            wakeRec.onerror = onWakeError;
+          }
+          wakePendingText = "";
+          try { wakeRec.start(); } catch (e) { /* sudah jalan */ }
+        }
+
+        function setWakeMode(on) {
+          wakeMode = on;
+          try { localStorage.setItem("nadiaWakeMode", on ? "1" : "0"); } catch (e) {}
+          if (wakeToggle) wakeToggle.setAttribute("aria-checked", on ? "true" : "false");
+          if (on) {
+            awake = false;
+            stopAutoMic();
+            if (recording) stopRecording(false);
+            if (connected) startWakeListening();
+            updateAutoStatus();
+          } else {
+            awake = true;
+            stopWakeListening();
+            if (connected) startAutoMic();
+            updateAutoStatus();
+          }
+          refreshControls();
+        }
+
+        if (wakeToggle) {
+          wakeToggle.addEventListener("click", function () {
+            setWakeMode(!wakeMode);
+          });
+        }
 
         document.addEventListener("pointerdown", function () {
           if (autoCtx && autoCtx.state === "suspended") autoCtx.resume();

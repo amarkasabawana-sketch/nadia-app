@@ -1409,6 +1409,10 @@
             cameraStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
             cameraStream = null;
           }
+          // Stream sudah tidak ada: sisi + perangkat aktif tidak diketahui
+          // lagi (kamera default saat dibuka ulang bisa berbeda).
+          cameraDeviceId = null;
+          cameraFacingMode = null;
           if (cameraVideo) cameraVideo.srcObject = null;
           if (cameraCount) cameraCount.textContent = "";
         }
@@ -1439,6 +1443,7 @@
             .then(function (stream) {
               cameraStream = stream;
               cameraVideo.srcObject = stream;
+              afterCameraStream(stream);
               updateSwitchBtn();
             })
             .catch(function () {
@@ -1446,20 +1451,84 @@
               closeCamera();
             });
         }
-        var cameraFacingMode = 'user'; // sisi kamera yang sedang aktif
+        // Sisi kamera aktif TIDAK diasumsikan 'user' di awal: openCamera()
+        // memakai getUserMedia({video:true}) tanpa facingMode, jadi kamera
+        // default HP bisa saja belakang — asumsi itu yang membuat tombol
+        // ganti dulu meminta kamera yang sama lagi dan tampak tidak bekerja.
+        var cameraFacingMode = null;   // 'user' | 'environment' | null (belum diketahui)
+        var cameraDeviceId = null;     // deviceId kamera yang sedang aktif
+        var cameraDevices = [];        // [{deviceId, label, facing}] dari enumerateDevices
+        var cameraRotateIdx = -1;      // posisi terakhir saat perangkat aktif tidak diketahui
         var cameraSwitching = false;   // ganti kamera sedang berjalan (cegah ketukan ganda)
-        // Sisi kamera yang sedang aktif: dibaca dari track kalau browser
-        // melaporkannya, kalau tidak pakai yang terakhir diketahui.
+        // Sisi kamera dari label perangkat (Chrome Android sering tidak
+        // mengisi facingMode di getSettings, tapi labelnya ada setelah izin
+        // diberikan: "camera2 0, facing back" / "camera2 1, facing front").
+        function facingFromLabel(label) {
+          var l = String(label || '').toLowerCase();
+          if (/\b(back|rear|belakang)\b/.test(l)) return 'environment';
+          if (/\b(front|selfie|depan|user)\b/.test(l)) return 'user';
+          return null;
+        }
+        // Daftar kamera HP yang sebenarnya. Dipanggil SETELAH izin kamera
+        // diberikan (baru saat itu label perangkat tersedia).
+        function refreshCameraDevices() {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve(cameraDevices);
+          return navigator.mediaDevices.enumerateDevices().then(function (list) {
+            var cams = [];
+            list.forEach(function (d) {
+              if (d.kind !== 'videoinput' || !d.deviceId) return;
+              cams.push({ deviceId: d.deviceId, label: d.label || '', facing: facingFromLabel(d.label) });
+            });
+            if (cams.length) cameraDevices = cams;
+            return cameraDevices;
+          }).catch(function () { return cameraDevices; });
+        }
+        // Catat kamera yang sedang aktif dari stream yang baru didapat:
+        // deviceId + facingMode dari track, lalu lengkapi sisinya dari label
+        // perangkat kalau facingMode tidak dilaporkan browser.
+        function afterCameraStream(stream) {
+          try {
+            var t = stream && stream.getVideoTracks()[0];
+            var s = t && t.getSettings && t.getSettings();
+            if (s && s.deviceId) cameraDeviceId = s.deviceId;
+            if (s && (s.facingMode === 'user' || s.facingMode === 'environment')) cameraFacingMode = s.facingMode;
+          } catch (e) {}
+          refreshCameraDevices().then(function () {
+            if (cameraFacingMode !== 'user' && cameraFacingMode !== 'environment' && cameraDeviceId) {
+              for (var i = 0; i < cameraDevices.length; i++) {
+                if (cameraDevices[i].deviceId === cameraDeviceId && cameraDevices[i].facing) { cameraFacingMode = cameraDevices[i].facing; break; }
+              }
+            }
+            updateSwitchBtn();
+          });
+        }
+        // Sisi kamera yang sedang aktif, dari sumber yang paling bisa
+        // dipercaya: 1) getSettings().facingMode track aktif,
+        // 2) getCapabilities().facingMode track aktif,
+        // 3) label perangkat aktif, 4) yang terakhir diketahui (bisa null).
         function currentFacingMode() {
           try {
             var t = cameraStream && cameraStream.getVideoTracks()[0];
-            var s = t && t.getSettings && t.getSettings();
-            if (s && (s.facingMode === 'user' || s.facingMode === 'environment')) return s.facingMode;
+            if (t) {
+              var s = t.getSettings && t.getSettings();
+              if (s && (s.facingMode === 'user' || s.facingMode === 'environment')) return s.facingMode;
+              var caps = t.getCapabilities && t.getCapabilities();
+              if (caps && caps.facingMode) {
+                if (typeof caps.facingMode === 'string') return caps.facingMode;
+                if (caps.facingMode.length === 1) return caps.facingMode[0];
+              }
+            }
           } catch (e) {}
+          if (cameraDeviceId) {
+            for (var i = 0; i < cameraDevices.length; i++) {
+              if (cameraDevices[i].deviceId === cameraDeviceId && cameraDevices[i].facing) return cameraDevices[i].facing;
+            }
+          }
           return cameraFacingMode;
         }
         // Label tombol menunjukkan TUJUAN: "🔄 BELAKANG" saat kamera depan
-        // aktif, "🔄 DEPAN" saat kamera belakang aktif.
+        // aktif, "🔄 DEPAN" saat kamera belakang aktif, "🔄 GANTI" kalau
+        // sisinya belum diketahui.
         function updateSwitchBtn() {
           if (!cameraSwitchBtn) return;
           var cur = currentFacingMode();
@@ -1477,17 +1546,90 @@
           }
           cameraSwitching = true;
           var doSwitch = function () {
+            refreshCameraDevices().then(function (cams) {
+              if (!cameraStream) { cameraSwitching = false; return; }
+              if (cams.length === 1) {
+                cameraSwitching = false;
+                addSystem('HP ini cuma punya satu kamera.', true);
+                return;
+              }
+              if (!cams.length) { switchByFacingMode(); return; }
+              var curIdx = -1;
+              if (cameraDeviceId) {
+                for (var i = 0; i < cams.length; i++) { if (cams[i].deviceId === cameraDeviceId) { curIdx = i; break; } }
+              }
+              var curFacing = currentFacingMode();
+              var target = null;
+              // Utamakan kamera yang sisinya berlawanan dengan yang aktif.
+              if (curFacing === 'user' || curFacing === 'environment') {
+                var want = curFacing === 'user' ? 'environment' : 'user';
+                for (var j = 0; j < cams.length; j++) {
+                  if (cams[j].facing === want) { target = cams[j]; break; }
+                }
+              }
+              // Sisi tidak diketahui dari label mana pun: putar ke kamera
+              // berikutnya dalam daftar (yang deviceId-nya berbeda). Kalau
+              // perangkat aktif tidak diketahui sama sekali (getSettings
+              // tidak melaporkan deviceId), putarannya diingat lewat
+              // cameraRotateIdx supaya ketukan berikutnya tetap maju ke
+              // kamera lain, bukan meminta kamera yang sama terus.
+              if (!target) {
+                var baseIdx = curIdx >= 0 ? curIdx : cameraRotateIdx;
+                for (var k = 1; k <= cams.length; k++) {
+                  var cand = cams[(baseIdx + k) % cams.length];
+                  if (cand.deviceId !== cameraDeviceId) { target = cand; cameraRotateIdx = (baseIdx + k) % cams.length; break; }
+                }
+              }
+              if (!target) {
+                cameraSwitching = false;
+                addSystem('HP ini cuma punya satu kamera.', true);
+                return;
+              }
+              requestCamera(target);
+            });
+          };
+          // Minta stream kamera target: 1) deviceId exact (paling pasti di
+          // Android), 2) facingMode ideal untuk sisi target, 3) gagal →
+          // pesan + stream lama tetap jalan (panel tidak kosong, tidak crash).
+          var requestCamera = function (target) {
+            var prevStream = cameraStream;
+            var targetName = target.facing === 'environment' ? 'belakang' : (target.facing === 'user' ? 'depan' : 'lain');
+            var gotStream = function (stream) {
+              if (prevStream) prevStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+              afterCameraStream(stream);
+              cameraStream = stream;
+              if (target.facing && cameraFacingMode !== 'user' && cameraFacingMode !== 'environment') cameraFacingMode = target.facing;
+              if (cameraVideo) cameraVideo.srcObject = stream;
+              cameraSwitching = false;
+              updateSwitchBtn();
+            };
+            var switchFailed = function () {
+              cameraSwitching = false;
+              addSystem('Kamera ' + targetName + ' tidak tersedia di HP ini.', true);
+              if (cameraVideo && cameraStream) cameraVideo.srcObject = cameraStream;
+            };
+            navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: target.deviceId } } })
+              .then(gotStream)
+              .catch(function () {
+                if (target.facing === 'user' || target.facing === 'environment') {
+                  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: target.facing } } })
+                    .then(gotStream)
+                    .catch(switchFailed);
+                } else {
+                  switchFailed();
+                }
+              });
+          };
+          // Jalan terakhir kalau daftar kamera tidak bisa didapat
+          // (enumerateDevices kosong): cara lama, toggle facingMode exact.
+          var switchByFacingMode = function () {
             var cur = currentFacingMode();
             var next = cur === 'environment' ? 'user' : 'environment';
             var prevStream = cameraStream;
-            // facingMode 'exact': kalau HP cuma punya satu kamera, permintaan
-            // ditolak (OverconstrainedError) dan stream lama tetap jalan —
-            // tanpa 'exact', browser diam-diam mengembalikan kamera yang sama.
             navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: next } } })
               .then(function (stream) {
-                // Hentikan stream lama SETELAH stream baru didapat, supaya
-                // panel tidak sempat kosong kalau permintaan baru gagal.
                 if (prevStream) prevStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                afterCameraStream(stream);
                 cameraStream = stream;
                 cameraFacingMode = next;
                 if (cameraVideo) cameraVideo.srcObject = stream;

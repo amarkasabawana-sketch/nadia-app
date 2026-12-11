@@ -795,6 +795,7 @@
                 if (msg.text) addBubble("user", msg.text);
                 break;
               case "token":
+                lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
                 if (!currentNadiaBubble) {
                   currentNadiaBubble = addBubble("nadia", "");
                   currentNadiaBubble.classList.add("streaming");
@@ -803,6 +804,7 @@
                 scrollDown();
                 break;
               case "reply":
+                lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
                 if (!currentNadiaBubble) {
                   currentNadiaBubble = addBubble("nadia", "");
                 }
@@ -931,15 +933,20 @@
                 stopLiveView();
                 break;
               case "live_audio":
+                lastLiveRecv = Date.now(); // suara model — watchdog: sesi hidup
                 if (msg.base64) enqueueLiveAudio(msg.base64);
                 break;
               case "live_interrupt":
+                lastLiveRecv = Date.now(); // interupsi = sesi masih merespons
                 // Nadia dipotong di tengah bicara: buang audio yang sudah
                 // dijadwalkan supaya tidak terdengar jawaban basi.
                 flushLivePlayback();
                 break;
               case "live_ready":
                 liveActive = true;
+                lastLiveRecv = Date.now();
+                liveSessionSince = Date.now();
+                liveAutoRestarts = 0; // sesi sehat lagi — anggaran restart direset
                 setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
                 refreshControls();
                 break;
@@ -966,7 +973,7 @@
             var wasConnected = connected;
             connected = false;
             busy = false;
-            if (liveMode) setLiveMode(false, true);
+            if (liveMode) suspendLiveMode(); // saklar TETAP nyala — ready nanti menghidupkan Live lagi sendiri
             stopLiveView();
             stopAutoMic();
             stopWakeListening();
@@ -2379,9 +2386,13 @@
            Satu mic tidak bisa dipakai dua hal sekaligus: Mode Live
            dijeda saat rekam memo / rekam turn manual / kamera video
            jalan (lihat setLiveMode + pemanggilnya), dan TIDAK otomatis
-           nyala lagi setelahnya — ketuk lagi saklarnya. Pertanyaan
-           foto/video juga mematikan Live (butuh lampiran foto, lihat
-           sendText). Default MATI supaya perilaku lama tidak berubah. */
+           nyala lagi setelah jeda yang disengaja itu — ketuk lagi
+           saklarnya. Tapi kalau WS putus sendiri, Live dijeda lewat
+           suspendLiveMode (saklar tetap nyala) dan nyala lagi sendiri
+           saat WS kembali; kalau sesi diam padahal pengguna sudah
+           bicara, watchdog mengirim live_restart supaya server membuka
+           sesi baru tanpa mematikan saklar. Default MATI supaya perilaku
+           lama tidak berubah. */
         var liveToggle = document.getElementById("liveToggle");
         var liveMode = false;              // saklar Mode Live (persisted)
         var liveActive = false;            // sesi Live di server sudah terbuka
@@ -2397,6 +2408,19 @@
         var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
         var livePlayTimer = null;          // scheduler antrean putar
         var liveUnsupportedShown = false;
+        // Watchdog Mode Live (kasus 19:10:53 — sesi diam total setelah
+        // interupsi tanpa pesan apa pun, pemilik bicara ke sesi mati):
+        // lastLiveMicSpeech = terakhir kali mic mengirim suara keras
+        // (RMS di atas ambang, lihat sendLivePcm); lastLiveRecv =
+        // terakhir kali ada respons model (audio/token/interrupt/ready);
+        // liveSessionSince = sesi terakhir dibuka; liveAutoRestarts =
+        // restart otomatis sejak sesi terakhir sehat (maks 2x, lalu
+        // saklar dimatikan dengan pesan jelas sebagai cadangan terakhir).
+        var lastLiveMicSpeech = 0;
+        var lastLiveRecv = 0;
+        var liveSessionSince = 0;
+        var liveAutoRestarts = 0;
+        var liveWatchdogTimer = null;
         try {
           if (localStorage.getItem("nadiaLiveMode") === "1") liveMode = true;
         } catch (e) { /* localStorage tidak tersedia */ }
@@ -2444,6 +2468,12 @@
 
         function sendLivePcm(float32) {
           if (!liveMode || !liveActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+          // Lacak ucapan untuk watchdog: hitung RMS chunk ini; kalau ada
+          // suara (bukan hening), catat waktunya — dipakai untuk mendeteksi
+          // sesi yang diam padahal pengguna sudah bicara.
+          var sumSq = 0;
+          for (var ri = 0; ri < float32.length; ri++) sumSq += float32[ri] * float32[ri];
+          if (float32.length && Math.sqrt(sumSq / float32.length) > 0.015) lastLiveMicSpeech = Date.now();
           // Kumpulkan ~100 ms dulu supaya tidak membanjiri WS dengan paket 2,6 ms.
           liveCapBuf.push(float32);
           liveCapLen += float32.length;
@@ -2472,19 +2502,26 @@
           } catch (e) { /* tangkap gagal — Live tidak jalan tanpa mic */ }
         }
 
-        function startLiveCapture() {
-          if (liveStream) return;
+        // onMicOk dipanggil BEGITU stream mic didapat — sebelum AudioContext
+        // / worklet disiapkan — supaya sesi Live di server baru dibuka
+        // setelah mic TERBUKTI terbuka. Dulu live_start dikirim sebelum mic
+        // diminta: di browser tanpa izin mic, server membuka sesi padahal
+        // aplikasi tidak bisa menangkap suara sama sekali. Mengembalikan
+        // false kalau browser tidak punya akses mic sama sekali.
+        function startLiveCapture(onMicOk) {
+          if (liveStream) { if (onMicOk) onMicOk(); return true; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             if (!liveUnsupportedShown) {
               liveUnsupportedShown = true;
               addSystem("Browser ini tidak mendukung Mode Live (butuh akses microphone).", true);
             }
-            return;
+            return false;
           }
           navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } })
             .then(function (stream) {
               if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
               liveStream = stream;
+              if (onMicOk) onMicOk();
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
                 if (!AC) throw new Error("no AudioContext");
@@ -2507,6 +2544,7 @@
               addSystem("Izin mic ditolak — Mode Live butuh akses microphone.", true);
               setLiveMode(false);
             });
+          return true;
         }
 
         function stopLiveCapture() {
@@ -2582,8 +2620,9 @@
         }
 
         // noRestore = true: matikan Live tanpa menghidupkan lagi pendengar
-        // lama (dipakai goStandby / memo / ws.onclose — mereka mengatur
-        // pendengar sendiri setelahnya).
+        // lama (dipakai goStandby / memo — mereka mengatur pendengar
+        // sendiri setelahnya). WS putus TIDAK memakai ini lagi, melainkan
+        // suspendLiveMode supaya saklar tetap nyala dan Live pulih sendiri.
         function setLiveMode(on, noRestore) {
           liveMode = on;
           try { localStorage.setItem("nadiaLiveMode", on ? "1" : "0"); } catch (e) {}
@@ -2599,20 +2638,80 @@
             if (memoRecording) stopVoiceMemoRecording();
             flushLivePlayback();
             liveActive = false;
-            startLiveCapture();
-            if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_start" }));
+            liveSessionSince = Date.now();
+            lastLiveRecv = 0;
+            lastLiveMicSpeech = 0;
+            // live_start HANYA setelah mic terbukti terbuka (callback
+            // onMicOk) — jangan buka sesi server yang tidak bisa diisi
+            // suara. Kalau browser tidak punya mic sama sekali,
+            // startLiveCapture mengembalikan false: matikan saklar lagi.
+            var micOk = startLiveCapture(function () {
+              if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_start" }));
+            });
+            if (micOk === false) { setLiveMode(false); return; }
+            startLiveWatchdog();
             setStatus("Mode Live — menyambungkan…", true);
           } else {
             var wasActive = liveActive;
             liveActive = false;
             stopLiveCapture();
             flushLivePlayback();
+            stopLiveWatchdog();
             if (wasActive && ws && ws.readyState === WebSocket.OPEN) {
               try { ws.send(JSON.stringify({ type: "live_stop" })); } catch (e) {}
             }
             if (!noRestore) restoreListening();
           }
           refreshControls();
+        }
+
+        // Jeda Live TANPA mematikan saklar: dipakai saat WS putus (onclose)
+        // — saklar + localStorage tetap "nyala", jadi saat WS kembali,
+        // handler ready memanggil setLiveMode(true) lagi dan sesi Live
+        // terbuka sendiri tanpa pemilik mengetuk saklar. Beda dengan
+        // setLiveMode(false, true) yang dulu dipakai onclose dan ikut
+        // menghapus saklar tersimpan, sehingga ready tidak pernah
+        // menghidupkan Live lagi.
+        function suspendLiveMode() {
+          liveActive = false;
+          stopLiveCapture();
+          flushLivePlayback();
+          stopLiveWatchdog();
+          setStatus("Mode Live dijeda — menyambung ulang…", true);
+          refreshControls();
+        }
+
+        // Watchdog: sesi Live kadang diam total (tidak ada respons model
+        // padahal pengguna sudah bicara) tanpa pesan apa pun. Setiap 5
+        // detik, periksa: pengguna sudah selesai bicara ≥20 detik DAN
+        // model tidak memberi respons apa pun ≥20 detik -> sesi dianggap
+        // macet, kirim live_restart (server membuka sesi baru tanpa
+        // mematikan saklar). Maks 2x restart otomatis; kalau masih macet,
+        // matikan saklar + pesan jelas (cadangan terakhir).
+        function liveWatchdogTick() {
+          if (!liveMode || !liveActive) return;
+          var now = Date.now();
+          if (!lastLiveMicSpeech) return; // belum pernah bicara di sesi ini
+          if (now - lastLiveMicSpeech < 20000) return; // pengguna masih / baru bicara
+          var sinceRecv = lastLiveRecv ? (now - lastLiveRecv) : (now - liveSessionSince);
+          if (sinceRecv < 20000) return; // model baru saja merespons
+          lastLiveMicSpeech = 0; // lepas pengaman sampai ada ucapan baru
+          if (liveAutoRestarts >= 2) {
+            addSystem("Mode Live tidak merespons setelah dicoba pulihkan — ketuk lagi saklar Mode Live untuk mencoba.", true);
+            setLiveMode(false);
+            return;
+          }
+          liveAutoRestarts++;
+          liveSessionSince = now;
+          setStatus("Mode Live — menyambungkan ulang…", true);
+          try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_restart" })); } catch (e) {}
+        }
+        function startLiveWatchdog() {
+          if (liveWatchdogTimer) return;
+          liveWatchdogTimer = setInterval(liveWatchdogTick, 5000);
+        }
+        function stopLiveWatchdog() {
+          if (liveWatchdogTimer) { clearInterval(liveWatchdogTimer); liveWatchdogTimer = null; }
         }
 
         if (liveToggle) {

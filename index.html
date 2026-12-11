@@ -223,6 +223,49 @@
         text-align: center;
       }
       .msg.sys.error { border-color: #7f2d3a; color: #fda4af; background: #2a151b; }
+      .msg img.photo, .msg video.photo { max-width: 100%; display: block; border-radius: 12px; margin-top: 6px; }
+
+      /* ---------- Kamera ---------- */
+      .camera-panel {
+        flex: 0 0 auto;
+        display: none;
+        margin: 0 16px 8px;
+        padding: 12px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+      }
+      .camera-panel.show { display: block; }
+      .camera-panel video {
+        width: 100%;
+        display: block;
+        border-radius: 12px;
+        background: #000;
+      }
+      .camera-count {
+        text-align: center;
+        font-size: 28px;
+        font-weight: 800;
+        color: var(--accent);
+        min-height: 34px;
+        margin-top: 8px;
+      }
+      .camera-btns {
+        display: flex;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .camera-btns button {
+        flex: 1;
+        min-height: 44px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font-size: 14.5px;
+      }
+      .camera-btns button.secondary { background: var(--surface-2); color: var(--text); }
 
       /* ---------- Status line ---------- */
       .statusbar {
@@ -430,6 +473,16 @@
       </div>
     </main>
 
+    <div class="camera-panel" id="cameraPanel" aria-hidden="true">
+      <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="camera-count" id="cameraCount" aria-live="polite"></div>
+      <div class="camera-btns">
+        <button type="button" id="cameraSnapBtn">📷 FOTO</button>
+        <button type="button" id="cameraRecBtn">● REKAM</button>
+        <button type="button" class="secondary" id="cameraCloseBtn">Tutup</button>
+      </div>
+    </div>
+
     <div class="statusbar">
       <div id="statusText">Menghubungkan…</div>
       <div class="rec-meta" id="recMeta">
@@ -510,6 +563,12 @@
         var soundOnIcon = document.getElementById("soundOnIcon");
         var soundOffIcon = document.getElementById("soundOffIcon");
         var player = document.getElementById("player");
+        var cameraPanel = document.getElementById("cameraPanel");
+        var cameraVideo = document.getElementById("cameraVideo");
+        var cameraCount = document.getElementById("cameraCount");
+        var cameraSnapBtn = document.getElementById("cameraSnapBtn");
+        var cameraRecBtn = document.getElementById("cameraRecBtn");
+        var cameraCloseBtn = document.getElementById("cameraCloseBtn");
 
         var ws = null;
         var connected = false;      // WS open + server ready
@@ -732,6 +791,42 @@
                 }
                 currentNadiaBubble = null;
                 if (msg.url) { try { window.open(msg.url, "_blank"); } catch (e) {} }
+                break;
+              case "open_camera":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                openCamera();
+                break;
+              case "take_photo":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                takePhotoWithCountdown();
+                break;
+              case "record_video":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                startRecording();
+                break;
+              case "stop_record":
+                currentNadiaBubble = null;
+                if (cameraRecording) {
+                  if (msg.text) {
+                    addBubble("nadia", msg.text);
+                    speakLocal(msg.text);
+                  }
+                  stopRecording();
+                } else {
+                  addSystem("Tidak ada video yang sedang direkam.");
+                }
                 break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
@@ -1280,6 +1375,211 @@
             window.speechSynthesis.speak(u);
           } catch (e) { /* diam saja kalau tidak bisa bicara */ }
         }
+
+        /* ---------- Kamera di dalam aplikasi ---------- */
+        var cameraStream = null;       // MediaStream pratinjau kamera
+        var cameraCountTimer = null;   // timer hitung mundur foto otomatis
+        var cameraWaitTimer = null;    // timer tunggu video siap
+        var cameraRecorder = null;     // MediaRecorder video
+        var cameraRecChunks = [];      // potongan video yang direkam
+        var cameraRecording = false;   // sedang merekam video
+
+        function updateRecBtn() {
+          if (!cameraRecBtn) return;
+          cameraRecBtn.textContent = cameraRecording ? "■ BERHENTI" : "● REKAM";
+          cameraRecBtn.style.background = cameraRecording ? "#dc2626" : "";
+        }
+        function stopCameraStream() {
+          if (cameraCountTimer) { clearInterval(cameraCountTimer); cameraCountTimer = null; }
+          if (cameraWaitTimer) { clearInterval(cameraWaitTimer); cameraWaitTimer = null; }
+          if (cameraRecorder) { try { if (cameraRecorder.state !== "inactive") cameraRecorder.stop(); } catch (e) {} cameraRecorder = null; }
+          cameraRecChunks = [];
+          cameraRecording = false;
+          updateRecBtn();
+          if (cameraStream) {
+            cameraStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            cameraStream = null;
+          }
+          if (cameraVideo) cameraVideo.srcObject = null;
+          if (cameraCount) cameraCount.textContent = "";
+        }
+        function closeCamera() {
+          // Kalau sedang merekam, hentikan dulu rekamannya (onstop akan
+          // menampilkan hasil videonya), baru matikan stream sedikit
+          // kemudian supaya data rekaman sempat tersimpan.
+          var wasRecording = cameraRecording;
+          if (wasRecording) stopRecording();
+          if (wasRecording) {
+            setTimeout(function () { stopCameraStream(); }, 500);
+          } else {
+            stopCameraStream();
+          }
+          if (cameraPanel) { cameraPanel.classList.remove("show"); cameraPanel.setAttribute("aria-hidden", "true"); }
+        }
+        function openCamera() {
+          if (!cameraPanel || !cameraVideo) return;
+          cameraPanel.classList.add("show");
+          cameraPanel.setAttribute("aria-hidden", "false");
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            addSystem("Kamera tidak tersedia di browser ini.", true);
+            closeCamera();
+            return;
+          }
+          if (cameraStream) { cameraVideo.srcObject = cameraStream; return; }
+          navigator.mediaDevices.getUserMedia({ video: true })
+            .then(function (stream) {
+              cameraStream = stream;
+              cameraVideo.srcObject = stream;
+            })
+            .catch(function () {
+              addSystem("Izin kamera ditolak — izinkan kamera di pengaturan browser HP.", true);
+              closeCamera();
+            });
+        }
+        function takePhoto() {
+          if (!cameraVideo || !cameraVideo.videoWidth) {
+            addSystem("Kamera belum siap — coba lagi sebentar lagi.", true);
+            return;
+          }
+          try {
+            var c = document.createElement("canvas");
+            c.width = cameraVideo.videoWidth;
+            c.height = cameraVideo.videoHeight;
+            c.getContext("2d").drawImage(cameraVideo, 0, 0);
+            var dataUrl = c.toDataURL("image/jpeg", 0.9);
+            var b = addBubble("nadia", "Ini fotonya \uD83D\uDCF7");
+            var img = document.createElement("img");
+            img.className = "photo";
+            img.src = dataUrl;
+            img.alt = "Foto dari kamera Nadia";
+            b.appendChild(img);
+            var a = document.createElement("a");
+            var now = new Date();
+            function pad(n) { return (n < 10 ? "0" : "") + n; }
+            a.href = dataUrl;
+            a.download = "nadia-foto-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".jpg";
+            a.textContent = "Unduh foto";
+            a.style.display = "block";
+            a.style.marginTop = "6px";
+            a.style.color = "#7dd3fc";
+            a.style.textDecoration = "underline";
+            b.appendChild(a);
+            scrollDown();
+          } catch (e) {
+            addSystem("Gagal mengambil foto.", true);
+          }
+        }
+        // "foto saya": buka panel, tunggu video siap (maks ~5 detik), lalu
+        // hitung mundur 2 detik dan ambil foto otomatis tanpa ketukan.
+        function takePhotoWithCountdown() {
+          openCamera();
+          if (cameraWaitTimer) { clearInterval(cameraWaitTimer); cameraWaitTimer = null; }
+          var tries = 0;
+          cameraWaitTimer = setInterval(function () {
+            tries++;
+            if ((cameraVideo && cameraVideo.videoWidth) || tries >= 25) {
+              clearInterval(cameraWaitTimer);
+              cameraWaitTimer = null;
+              if (!cameraVideo || !cameraVideo.videoWidth) {
+                addSystem("Kamera belum siap — coba lagi sebentar lagi.", true);
+                return;
+              }
+              var n = 2;
+              if (cameraCountTimer) { clearInterval(cameraCountTimer); cameraCountTimer = null; }
+              cameraCountTimer = setInterval(function () {
+                if (n > 0) {
+                  if (cameraCount) cameraCount.textContent = String(n);
+                  n--;
+                } else {
+                  clearInterval(cameraCountTimer);
+                  cameraCountTimer = null;
+                  if (cameraCount) cameraCount.textContent = "";
+                  takePhoto();
+                }
+              }, 1000);
+            }
+          }, 200);
+        }
+        if (cameraSnapBtn) cameraSnapBtn.addEventListener("click", function () { takePhoto(); });
+        if (cameraCloseBtn) cameraCloseBtn.addEventListener("click", function () { closeCamera(); });
+
+        /* ---------- Rekam video (MediaRecorder di stream kamera) ---------- */
+        function startRecording() {
+          if (cameraRecording) return;
+          if (typeof MediaRecorder === "undefined") {
+            addSystem("Perekaman video tidak didukung di browser ini.", true);
+            return;
+          }
+          if (!cameraStream) {
+            // Belum ada stream (panel baru dibuka lewat perintah suara):
+            // buka kamera dulu, tunggu stream siap (maks ~5 detik), lalu rekam.
+            openCamera();
+            var tries = 0;
+            var w = setInterval(function () {
+              tries++;
+              if ((cameraStream && cameraVideo && cameraVideo.videoWidth) || tries >= 25) {
+                clearInterval(w);
+                if (cameraStream) startRecording();
+                else addSystem("Kamera belum siap — coba lagi sebentar lagi.", true);
+              }
+            }, 200);
+            return;
+          }
+          try {
+            var mime = "";
+            if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("video/webm")) mime = "video/webm";
+            cameraRecChunks = [];
+            cameraRecorder = mime ? new MediaRecorder(cameraStream, { mimeType: mime }) : new MediaRecorder(cameraStream);
+            cameraRecorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) cameraRecChunks.push(ev.data); };
+            cameraRecorder.onstop = function () { finishRecording(); };
+            cameraRecorder.start();
+            cameraRecording = true;
+            updateRecBtn();
+          } catch (e) {
+            addSystem("Perekaman video tidak didukung di browser ini.", true);
+          }
+        }
+        function stopRecording() {
+          if (!cameraRecording || !cameraRecorder) return;
+          try { cameraRecorder.stop(); } catch (e) {}
+          cameraRecording = false;
+          updateRecBtn();
+        }
+        function finishRecording() {
+          cameraRecording = false;
+          updateRecBtn();
+          if (!cameraRecChunks.length) return;
+          try {
+            var blob = new Blob(cameraRecChunks, { type: "video/webm" });
+            cameraRecChunks = [];
+            var url = URL.createObjectURL(blob);
+            var b = addBubble("nadia", "Ini videonya \uD83C\uDFA5");
+            var v = document.createElement("video");
+            v.className = "photo";
+            v.src = url;
+            v.controls = true;
+            v.playsInline = true;
+            b.appendChild(v);
+            var a = document.createElement("a");
+            var now = new Date();
+            function pad(n) { return (n < 10 ? "0" : "") + n; }
+            a.href = url;
+            a.download = "nadia-video-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".webm";
+            a.textContent = "Unduh video";
+            a.style.display = "block";
+            a.style.marginTop = "6px";
+            a.style.color = "#7dd3fc";
+            a.style.textDecoration = "underline";
+            b.appendChild(a);
+            scrollDown();
+          } catch (e) {
+            addSystem("Gagal menyimpan video.", true);
+          }
+        }
+        if (cameraRecBtn) cameraRecBtn.addEventListener("click", function () {
+          if (cameraRecording) stopRecording();
+          else startRecording();
+        });
 
         function wakeNow() {
           if (!wakeMode || awake) return;

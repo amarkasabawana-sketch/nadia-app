@@ -876,7 +876,10 @@
                     a.style.textDecoration = "none";
                     b.appendChild(a);
                   }
-                  speakLocal(msg.text);
+                  // silent=true (perintah musik lewat alat model): tombol
+                  // tetap tampil, tapi teks ini tidak dibacakan lokal —
+                  // pengakuan lisan datang dari jawaban model, jangan dobel.
+                  if (!msg.silent) speakLocal(msg.text);
                 }
                 currentNadiaBubble = null;
                 break;

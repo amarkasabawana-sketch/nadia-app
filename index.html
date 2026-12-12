@@ -888,6 +888,15 @@
                 currentNadiaBubble = null;
                 openCamera();
                 break;
+              case "close_camera":
+                if (msg.text) {
+                  addBubble("nadia", msg.text);
+                  speakLocal(msg.text);
+                }
+                currentNadiaBubble = null;
+                stopLiveView();
+                closeCamera();
+                break;
               case "take_photo":
                 if (msg.text) {
                   addBubble("nadia", msg.text);
@@ -1788,14 +1797,13 @@
           if (cameraCount) cameraCount.textContent = "";
         }
         function closeCamera() {
-          // Menutup panel juga menghentikan mode lihat live: hentikan
-          // pengiriman frame dan beri tahu server supaya frame lama
-          // dibersihkan (pertanyaan berikutnya tidak memakai gambar basi).
-          if (liveView) {
-            stopLiveView();
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              try { ws.send(JSON.stringify({ type: "live_off" })); } catch (e) {}
-            }
+          // Menutup panel menghentikan mode lihat + pengiriman frame dan
+          // SELALU memberi tahu server (live_off), supaya frame pratinjau
+          // terakhir juga dibersihkan dan tidak dipakai sebagai gambar basi.
+          stopLiveView();
+          stopCameraFrameSending();
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: "live_off" })); } catch (e) {}
           }
           // Kalau sedang merekam, hentikan dulu rekamannya (onstop akan
           // menampilkan hasil videonya), baru matikan stream sedikit
@@ -1818,13 +1826,14 @@
             closeCamera();
             return;
           }
-          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); return; }
+          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); startCameraFrameSending(); return; }
           navigator.mediaDevices.getUserMedia({ video: true })
             .then(function (stream) {
               cameraStream = stream;
               cameraVideo.srcObject = stream;
               afterCameraStream(stream);
               updateSwitchBtn();
+              startCameraFrameSending();
             })
             .catch(function () {
               addSystem("Izin kamera ditolak — izinkan kamera di pengaturan browser HP.", true);
@@ -2231,15 +2240,19 @@
         });
 
         /* ---------- Lihat live (ala Ray-Ban Meta) + baca foto/video ----------
-           "Nadia, lihat ini" -> kamera hidup, satu frame kecil dikirim ke
-           server tiap 3 detik; Nadia menjelaskan HANYA kalau ditanya
-           ("Nadia, apa itu?") — server melampirkan frame terakhir ke Gemini,
-           lalu mencari informasinya di internet sebelum menjelaskan.
-           PRIVASI: frame TIDAK dikirim di luar mode live; foto hanya dikirim
-           kalau Chandra bertanya tentang foto itu. Kamera HP adalah "mata"
-           Nadia (kacamatanya tidak ada kamera). */
+           "Nadia, lihat ini" -> kamera hidup + mode lihat aktif; Nadia
+           menjelaskan HANYA kalau ditanya ("Nadia, apa itu?") — server
+           melampirkan frame terakhir ke Gemini, lalu mencari informasinya
+           di internet sebelum menjelaskan.
+           Frame kecil dikirim tiap 3 detik selama stream kamera terbuka,
+           termasuk pratinjau biasa, supaya "buka kamera" lalu "ini apa?"
+           langsung bisa dijawab tanpa harus bilang "lihat ini" dulu.
+           PRIVASI: frame hanya dikirim selagi kamera yang dibuka Chandra
+           masih terbuka dan berhenti saat kamera ditutup; foto hanya
+           dikirim kalau Chandra bertanya tentang foto itu. Kamera HP
+           adalah "mata" Nadia (kacamatanya tidak ada kamera). */
         var liveView = false;        // mode lihat live aktif
-        var liveFrameTimer = null;   // interval kirim frame tiap 3 detik
+        var cameraFrameTimer = null; // interval kirim frame kamera tiap 3 detik
         var lastPhoto = null;        // {dataUrl, b64} foto terakhir yang diambil
         var lastVideoBlob = null;    // blob video terakhir yang direkam
         // Pola pertanyaan tentang foto / video yang baru diambil. Dicek di
@@ -2248,8 +2261,8 @@
         // diketahui server.
         var PHOTO_Q_RE = /(apa (yang )?ada di foto|jelaskan foto|baca foto|foto ini apa|apa isi foto|di foto ini ada apa)/i;
         var VIDEO_Q_RE = /(apa (yang )?ada di video|jelaskan video|baca video|video ini apa|apa isi video|di video ini ada apa)/i;
-        function sendLiveFrame() {
-          if (!liveView || !cameraStream || !cameraVideo || !cameraVideo.videoWidth) return;
+        function sendCameraFrame() {
+          if (!cameraStream || !cameraVideo || !cameraVideo.videoWidth) return;
           if (!ws || ws.readyState !== WebSocket.OPEN) return;
           try {
             var w = cameraVideo.videoWidth, h = cameraVideo.videoHeight;
@@ -2262,16 +2275,23 @@
             if (b64) ws.send(JSON.stringify({ type: "frame", data: b64 }));
           } catch (e) { /* frame gagal — coba lagi 3 detik berikutnya */ }
         }
+        function startCameraFrameSending() {
+          if (cameraFrameTimer) clearInterval(cameraFrameTimer);
+          cameraFrameTimer = setInterval(sendCameraFrame, 3000);
+          sendCameraFrame();
+        }
+        function stopCameraFrameSending() {
+          if (cameraFrameTimer) { clearInterval(cameraFrameTimer); cameraFrameTimer = null; }
+        }
         function startLiveView() {
           liveView = true;
           openCamera();
-          if (liveFrameTimer) clearInterval(liveFrameTimer);
-          liveFrameTimer = setInterval(sendLiveFrame, 3000);
-          sendLiveFrame();
+          startCameraFrameSending();
         }
         function stopLiveView() {
+          // Hanya mode lihat yang berhenti; frame pratinjau tetap dikirim
+          // selama panel/stream kamera masih terbuka.
           liveView = false;
-          if (liveFrameTimer) { clearInterval(liveFrameTimer); liveFrameTimer = null; }
         }
         // Satu frame tengah dari blob video (untuk pertanyaan tentang video
         // rekaman). Async: muat video, seek ke tengah, gambar ke canvas.

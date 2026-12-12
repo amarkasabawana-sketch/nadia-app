@@ -964,6 +964,12 @@
                 currentNadiaBubble = null;
                 stopLiveView();
                 break;
+              case "request_frame":
+                // Server minta satu frame sekarang juga (pertanyaan lihat
+                // di Mode Live / sesi Live baru selagi kamera terbuka):
+                // tangkap + kirim seketika, jangan tunggu cadence 3 detik.
+                sendCameraFrame();
+                break;
               case "live_audio":
                 lastLiveRecv = Date.now(); // suara model — watchdog: sesi hidup
                 if (msg.base64) enqueueLiveAudio(msg.base64);
@@ -1475,9 +1481,30 @@
         function sendText(text) {
           if (!text || !connected) return false;
           if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-          // Mode Live: pertanyaan foto/video tidak bisa lewat Live (butuh
-          // lampiran foto) — matikan Live dulu, lalu kirim lewat jalur
-          // biasa (foto dikirim dulu seperti biasa).
+          // Mode Live + pertanyaan foto/video: kirim gambarnya dulu
+          // (server meneruskannya masuk ke sesi Live), lalu pertanyaannya
+          // lewat live_text — suara Kore yang menjawab dan Mode Live
+          // tetap hidup. Tanpa foto/video, jangan kirim apa pun.
+          if ((PHOTO_Q_RE.test(text) || VIDEO_Q_RE.test(text)) && liveMode && liveActive) {
+            if (PHOTO_Q_RE.test(text)) {
+              if (!lastPhoto) { addSystem("Belum ada foto — foto dulu ya."); return false; }
+              var pb64 = lastPhoto.b64 || (lastPhoto.dataUrl.split(",")[1] || null);
+              if (pb64) ws.send(JSON.stringify({ type: "photo", data: pb64 }));
+              ws.send(JSON.stringify({ type: "live_text", text: text }));
+              addBubble("user", text);
+              return true;
+            }
+            if (!lastVideoBlob) { addSystem("Belum ada video — rekam video dulu ya."); return false; }
+            captureVideoFrame(lastVideoBlob, function (fb64) {
+              if (fb64) ws.send(JSON.stringify({ type: "photo", data: fb64 }));
+              else addSystem("Tidak bisa membaca cuplikan video ini.", true);
+              if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_text", text: text }));
+            });
+            addBubble("user", text);
+            return true;
+          }
+          // Live menyala tapi sesi belum aktif (menyambung/dijeda):
+          // pertanyaan foto/video lewat jalur biasa seperti sebelumnya.
           if ((PHOTO_Q_RE.test(text) || VIDEO_Q_RE.test(text)) && liveMode) setLiveMode(false);
           // Mode Live: teks ketik dijawab lewat suara Live (bukan jalur
           // turn-based) — boleh diketik walau Nadia sedang bicara.
@@ -1820,6 +1847,16 @@
           }
           if (cameraPanel) { cameraPanel.classList.remove("show"); cameraPanel.setAttribute("aria-hidden", "true"); }
         }
+        // Beri tahu server stream kamera benar-benar terbuka: gerbang
+        // penerusan frame ke sesi Mode Live dibuka di server (selagi
+        // kamera terbuka Nadia melihat lewat sesi Live yang sama dan
+        // tetap bersuara Kore). Menutup panel mengirim live_off
+        // (closeCamera) yang menutup gerbang itu lagi.
+        function notifyCameraOpen() {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: "camera_open" })); } catch (e) {}
+          }
+        }
         function openCamera() {
           if (!cameraPanel || !cameraVideo) return;
           cameraPanel.classList.add("show");
@@ -1829,13 +1866,14 @@
             closeCamera();
             return;
           }
-          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); startCameraFrameSending(); return; }
+          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); notifyCameraOpen(); startCameraFrameSending(); return; }
           navigator.mediaDevices.getUserMedia({ video: true })
             .then(function (stream) {
               cameraStream = stream;
               cameraVideo.srcObject = stream;
               afterCameraStream(stream);
               updateSwitchBtn();
+              notifyCameraOpen();
               startCameraFrameSending();
             })
             .catch(function () {
@@ -2250,6 +2288,9 @@
            Frame kecil dikirim tiap 3 detik selama stream kamera terbuka,
            termasuk pratinjau biasa, supaya "buka kamera" lalu "ini apa?"
            langsung bisa dijawab tanpa harus bilang "lihat ini" dulu.
+           Selagi Mode Live aktif, server meneruskan frame itu masuk ke
+           sesi Live — Nadia melihat dan menjawab dengan suara Kore di
+           sesi yang sama, Mode Live tidak mati karena kamera.
            PRIVASI: frame hanya dikirim selagi kamera yang dibuka Chandra
            masih terbuka dan berhenti saat kamera ditutup; foto hanya
            dikirim kalau Chandra bertanya tentang foto itu. Kamera HP
@@ -2485,15 +2526,20 @@
            {type:'live_interrupt'} tiba, antrean putar dibuang supaya
            tidak terdengar audio basi.
            Satu mic tidak bisa dipakai dua hal sekaligus: Mode Live
-           dijeda saat rekam memo / rekam turn manual / kamera video
-           jalan (lihat setLiveMode + pemanggilnya), dan TIDAK otomatis
-           nyala lagi setelah jeda yang disengaja itu — ketuk lagi
-           saklarnya. Tapi kalau WS putus sendiri, Live dijeda lewat
-           suspendLiveMode (saklar tetap nyala) dan nyala lagi sendiri
-           saat WS kembali; kalau sesi diam padahal pengguna sudah
-           bicara, watchdog mengirim live_restart supaya server membuka
-           sesi baru tanpa mematikan saklar. Default MATI supaya perilaku
-           lama tidak berubah. */
+           dijeda saat rekam memo / rekam turn manual jalan (lihat
+           setLiveMode + pemanggilnya), dan perintah musik/rekam
+           menutup sesi dari server — TIDAK otomatis nyala lagi setelah
+           jeda yang disengaja itu, ketuk lagi saklarnya. Tapi panel
+           kamera, pratinjau, mode lihat, dan foto jalan BERSAMAAN
+           dengan Mode Live: kamera hanya video (mic tetap milik Live),
+           frame dikirim tiap 3 detik dan server meneruskannya masuk
+           ke sesi Live, jadi Nadia melihat sambil tetap bersuara Kore
+           dan saklar tetap nyala melewati buka/tutup kamera. Kalau WS
+           putus sendiri, Live dijeda lewat suspendLiveMode (saklar
+           tetap nyala) dan nyala lagi sendiri saat WS kembali; kalau
+           sesi diam padahal pengguna sudah bicara, watchdog mengirim
+           live_restart supaya server membuka sesi baru tanpa mematikan
+           saklar. Default MATI supaya perilaku lama tidak berubah. */
         var liveToggle = document.getElementById("liveToggle");
         var liveMode = false;              // saklar Mode Live (persisted)
         var liveActive = false;            // sesi Live di server sudah terbuka

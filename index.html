@@ -882,6 +882,11 @@
                   if (!msg.silent) speakLocal(msg.text);
                 }
                 currentNadiaBubble = null;
+                // Urutan bisa terbalik: open_url tiba sebelum live_closed
+                // perintah (pengakuan lisan masih berjalan). Tandai musik
+                // selesai; pauseLiveForCommand yang menjadwalkan resume.
+                if (liveMode && liveResumeAfterCommand) resumeLiveAfterCommand(1500);
+                else if (liveMode) liveMusicDonePending = true;
                 break;
               case "open_camera":
                 if (msg.text) {
@@ -926,6 +931,7 @@
                   stopCameraRecording();
                 } else {
                   addSystem("Tidak ada video yang sedang direkam.");
+                  resumeLiveAfterCommand(500);
                 }
                 break;
               case "record_audio":
@@ -946,6 +952,7 @@
                   stopVoiceMemoRecording();
                 } else {
                   addSystem("Tidak ada rekaman suara yang berjalan.");
+                  resumeLiveAfterCommand(500);
                 }
                 break;
               case "start_live_view":
@@ -967,8 +974,9 @@
               case "request_frame":
                 // Server minta satu frame sekarang juga (pertanyaan lihat
                 // di Mode Live / sesi Live baru selagi kamera terbuka):
-                // tangkap + kirim seketika, jangan tunggu cadence 3 detik.
-                sendCameraFrame();
+                // tangkap + kirim seketika kualitas penuh, jangan tunggu
+                // cadence berkala.
+                sendCameraFrame(true, !!msg.hires);
                 break;
               case "live_audio":
                 lastLiveRecv = Date.now(); // suara model — watchdog: sesi hidup
@@ -988,11 +996,38 @@
                 setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
                 refreshControls();
                 break;
+              case "live_recovering":
+                // Sesi Live putus di server dan sedang disambung ulang
+                // sendiri dengan backoff: saklar TETAP nyala, capture mic
+                // tetap jalan, tidak ada toggling. Begitu live_ready
+                // datang, percakapan kembali Live + suara Kore sendiri.
+                liveActive = false;
+                setStatus("Mode Live terputus — menyambung ulang sendiri…", true);
+                refreshControls();
+                break;
               case "live_closed":
                 liveActive = false;
-                if (msg.reason === "command") addSystem("Mode Live dimatikan — perintah itu dijalankan lewat jalur biasa.", false);
-                else if (msg.reason === "dropped") addSystem("Mode Live terputus — kembali ke mode biasa.", true);
-                setLiveMode(false);
+                if (msg.reason === "command") {
+                  // Musik/rekam meminjam mic: Live dijeda, saklar tetap
+                  // nyala, dan menyala lagi sendiri setelah perintah
+                  // selesai (rekaman berhenti / musik terbuka).
+                  pauseLiveForCommand();
+                  addSystem("Mode Live dijeda sebentar — akan menyala lagi sendiri.", false);
+                } else if (msg.reason === "sleep") {
+                  setLiveMode(false, true);
+                } else if (msg.reason === "dropped") {
+                  // Server baru tidak pernah menyerah begini; kalau pesan
+                  // ini tetap datang, coba nyalakan lagi sendiri.
+                  if (liveMode) {
+                    setStatus("Mode Live terputus — menyambung ulang sendiri…", true);
+                    scheduleLiveRetry();
+                  }
+                } else if (liveMode) {
+                  // live_closed tanpa sebab perintah/tidur padahal saklar
+                  // masih nyala: pulihkan sendiri, jangan matikan saklar.
+                  scheduleLiveRetry();
+                }
+                refreshControls();
                 break;
               case "live_error":
                 liveActive = false;
@@ -1343,6 +1378,7 @@
            mic; perintah berhenti tetap berfungsi bila DIKETIK sebagai teks.
            Jangan jalankan SpeechRecognition bersamaan dengan MediaRecorder. */
         function restoreListeningAfterMemo() {
+          if (liveMode && liveResumeAfterCommand) { resumeLiveAfterCommand(300); return; }
           if (!connected) return;
           if (wakeMode && !awake) {
             startWakeListening();
@@ -1353,7 +1389,7 @@
           refreshControls();
         }
         function startVoiceMemoRecording() {
-          if (liveMode) setLiveMode(false, true);
+          if (liveMode) pauseLiveForCommand();
           if (memoRecording) { addSystem("Sedang merekam suara."); return; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
             addSystem("Browser ini tidak mendukung perekaman suara.", true);
@@ -2246,6 +2282,7 @@
         function finishRecording() {
           cameraRecording = false;
           updateRecBtn();
+          resumeLiveAfterCommand(500);
           if (!cameraRecChunks.length) return;
           try {
             var blob = new Blob(cameraRecChunks, { type: "video/webm" });
@@ -2296,7 +2333,8 @@
            dikirim kalau Chandra bertanya tentang foto itu. Kamera HP
            adalah "mata" Nadia (kacamatanya tidak ada kamera). */
         var liveView = false;        // mode lihat live aktif
-        var cameraFrameTimer = null; // interval kirim frame kamera tiap 3 detik
+        var cameraFrameTimer = null; // timer kirim frame kamera berkala
+        var lastCameraFrameSentAt = 0;
         var lastPhoto = null;        // {dataUrl, b64} foto terakhir yang diambil
         var lastVideoBlob = null;    // blob video terakhir yang direkam
         // Pola pertanyaan tentang foto / video yang baru diambil. Dicek di
@@ -2305,24 +2343,37 @@
         // diketahui server.
         var PHOTO_Q_RE = /(apa (yang )?ada di foto|jelaskan foto|baca foto|foto ini apa|apa isi foto|di foto ini ada apa)/i;
         var VIDEO_Q_RE = /(apa (yang )?ada di video|jelaskan video|baca video|video ini apa|apa isi video|di video ini ada apa)/i;
-        function sendCameraFrame() {
+        // Frame berkala: selagi Mode Live nyala cukup tiap 5 detik
+        // maks 480px (video membakar token sesi Live; sesi lebih awet),
+        // di mode biasa tiap 3 detik maks 640px. Frame look seketika
+        // (request_frame, forceLook) selalu 640px dan ditandai look
+        // supaya server meneruskannya tanpa batas cadence.
+        function sendCameraFrame(forceLook, hires) {
           if (!cameraStream || !cameraVideo || !cameraVideo.videoWidth) return;
           if (!ws || ws.readyState !== WebSocket.OPEN) return;
           try {
             var w = cameraVideo.videoWidth, h = cameraVideo.videoHeight;
-            var s = Math.min(1, 640 / Math.max(w, h));
+            // hires (baca soal/teks): 1024px supaya tulisan terbaca.
+            var maxDim = hires ? 1024 : (forceLook ? 640 : (liveMode ? 480 : 640));
+            var s = Math.min(1, maxDim / Math.max(w, h));
             var c = document.createElement("canvas");
             c.width = Math.max(1, Math.round(w * s));
             c.height = Math.max(1, Math.round(h * s));
             c.getContext("2d").drawImage(cameraVideo, 0, 0, c.width, c.height);
-            var b64 = c.toDataURL("image/jpeg", 0.7).split(",")[1];
-            if (b64) ws.send(JSON.stringify({ type: "frame", data: b64 }));
-          } catch (e) { /* frame gagal — coba lagi 3 detik berikutnya */ }
+            var b64 = c.toDataURL("image/jpeg", hires ? 0.85 : 0.7).split(",")[1];
+            if (b64) {
+              ws.send(JSON.stringify({ type: "frame", data: b64, look: !!forceLook }));
+              lastCameraFrameSentAt = Date.now();
+            }
+          } catch (e) { /* frame gagal — coba lagi cadence berikutnya */ }
         }
         function startCameraFrameSending() {
           if (cameraFrameTimer) clearInterval(cameraFrameTimer);
-          cameraFrameTimer = setInterval(sendCameraFrame, 3000);
-          sendCameraFrame();
+          cameraFrameTimer = setInterval(function () {
+            var interval = liveMode ? 5000 : 3000;
+            if (Date.now() - lastCameraFrameSentAt >= interval) sendCameraFrame(false);
+          }, 1000);
+          sendCameraFrame(false);
         }
         function stopCameraFrameSending() {
           if (cameraFrameTimer) { clearInterval(cameraFrameTimer); cameraFrameTimer = null; }
@@ -2529,19 +2580,27 @@
            dijeda saat rekam memo / rekam turn manual jalan (lihat
            setLiveMode + pemanggilnya), dan perintah musik/rekam
            menutup sesi dari server — TIDAK otomatis nyala lagi setelah
-           jeda yang disengaja itu, ketuk lagi saklarnya. Tapi panel
-           kamera, pratinjau, mode lihat, dan foto jalan BERSAMAAN
-           dengan Mode Live: kamera hanya video (mic tetap milik Live),
-           frame dikirim tiap 3 detik dan server meneruskannya masuk
+           jeda perintah itu selesai. Panel kamera, pratinjau, mode
+           lihat, dan foto jalan BERSAMAAN dengan Mode Live: kamera
+           hanya video (mic tetap milik Live), frame berkala tiap
+           5 detik/480px dan server meneruskannya masuk
            ke sesi Live, jadi Nadia melihat sambil tetap bersuara Kore
            dan saklar tetap nyala melewati buka/tutup kamera. Kalau WS
            putus sendiri, Live dijeda lewat suspendLiveMode (saklar
            tetap nyala) dan nyala lagi sendiri saat WS kembali; kalau
            sesi diam padahal pengguna sudah bicara, watchdog mengirim
            live_restart supaya server membuka sesi baru tanpa mematikan
-           saklar. Default MATI supaya perilaku lama tidak berubah. */
+           saklar. Default NYALA: Mode Live mode utama permanen. */
         var liveToggle = document.getElementById("liveToggle");
-        var liveMode = false;              // saklar Mode Live (persisted)
+        // Mode Live adalah mode UTAMA dan permanen (mandat Chandra
+        // 2026-12-14): keadaan segar tanpa pilihan tersimpan = NYALA dan
+        // mulai sendiri begitu tersambung + mic diizinkan. Hanya pilihan
+        // MATI eksplisit yang tersimpan yang dihormati.
+        var liveMode = true;               // saklar Mode Live (persisted)
+        var liveResumeAfterCommand = false; // Live dijeda perintah rekam/musik
+        var liveMusicDonePending = false; // musik selesai sebelum live_closed tiba
+        var liveResumeTimer = null;
+        var liveRetryTimer = null;
         var liveActive = false;            // sesi Live di server sudah terbuka
         var liveStream = null;             // MediaStream mic Live
         var liveCtx = null;                // AudioContext tangkap (laju HP, biasanya 48 kHz)
@@ -2561,7 +2620,7 @@
         // (RMS di atas ambang, lihat sendLivePcm); lastLiveRecv =
         // terakhir kali ada respons model (audio/token/interrupt/ready);
         // liveSessionSince = sesi terakhir dibuka; liveAutoRestarts =
-        // restart otomatis sejak sesi terakhir sehat (maks 2x, lalu
+        // restart otomatis sejak sesi terakhir sehat (tanpa batas, tidak
         // saklar dimatikan dengan pesan jelas sebagai cadangan terakhir).
         var lastLiveMicSpeech = 0;
         var lastLiveRecv = 0;
@@ -2569,7 +2628,7 @@
         var liveAutoRestarts = 0;
         var liveWatchdogTimer = null;
         try {
-          if (localStorage.getItem("nadiaLiveMode") === "1") liveMode = true;
+          if (localStorage.getItem("nadiaLiveMode") === "0") liveMode = false;
         } catch (e) { /* localStorage tidak tersedia */ }
         if (liveToggle) liveToggle.setAttribute("aria-checked", liveMode ? "true" : "false");
 
@@ -2688,8 +2747,14 @@
               } catch (e) { startLiveProcessorFallback(null); }
             })
             .catch(function () {
-              addSystem("Izin mic ditolak — Mode Live butuh akses microphone.", true);
-              setLiveMode(false);
+              // Mic ditolak: TIDAK ada sesi server yang dibuka (live_start
+              // hanya setelah mic terbukti terbuka), saklar TETAP nyala
+              // supaya percobaan berikutnya (sambung ulang / ketuk mic)
+              // mencoba lagi sendiri tanpa toggling saklar.
+              liveActive = false;
+              addSystem("Izin mic ditolak — Mode Live butuh akses microphone. Izinkan mic di pengaturan browser HP, Mode Live akan mencoba lagi sendiri.", true);
+              setStatus("Mode Live menunggu izin mic…", true);
+              refreshControls();
             });
           return true;
         }
@@ -2772,6 +2837,10 @@
         // suspendLiveMode supaya saklar tetap nyala dan Live pulih sendiri.
         function setLiveMode(on, noRestore) {
           liveMode = on;
+          if (liveResumeTimer) { clearTimeout(liveResumeTimer); liveResumeTimer = null; }
+          if (liveRetryTimer) { clearTimeout(liveRetryTimer); liveRetryTimer = null; }
+          liveResumeAfterCommand = false;
+          liveMusicDonePending = false;
           try { localStorage.setItem("nadiaLiveMode", on ? "1" : "0"); } catch (e) {}
           if (liveToggle) liveToggle.setAttribute("aria-checked", on ? "true" : "false");
           hintText.textContent = on ? HINT_LIVE : (wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
@@ -2795,7 +2864,14 @@
             var micOk = startLiveCapture(function () {
               if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_start" }));
             });
-            if (micOk === false) { setLiveMode(false); return; }
+            if (micOk === false) {
+              // Browser tanpa akses mic: saklar tetap nyala untuk dicoba
+              // lagi, tapi jangan pura-pura sesi berjalan.
+              liveActive = false;
+              setStatus("Mode Live menunggu akses mic…", true);
+              refreshControls();
+              return;
+            }
             startLiveWatchdog();
             setStatus("Mode Live — menyambungkan…", true);
           } else {
@@ -2828,13 +2904,57 @@
           refreshControls();
         }
 
+        // Jeda Live karena perintah meminjam mic (rekam suara/video) atau
+        // musik: saklar + pilihan tersimpan TETAP nyala, capture berhenti
+        // selama mic dipakai perintah, lalu resumeLiveAfterCommand
+        // menyalakan Live lagi sendiri begitu perintah selesai. Tidur/
+        // stop tidak lewat sini (goStandby mematikan saklar, tanpa
+        // resume otomatis).
+        function pauseLiveForCommand() {
+          liveActive = false;
+          stopLiveCapture();
+          flushLivePlayback();
+          stopLiveWatchdog();
+          if (liveMode) liveResumeAfterCommand = true;
+          if (liveMusicDonePending) {
+            liveMusicDonePending = false;
+            resumeLiveAfterCommand(1500); // musik sudah selesai duluan
+          }
+          setStatus("Mode Live dijeda sebentar…", true);
+          refreshControls();
+        }
+        function resumeLiveAfterCommand(delay) {
+          if (!liveMode || !liveResumeAfterCommand) return;
+          if (liveResumeTimer) clearTimeout(liveResumeTimer);
+          liveResumeTimer = setTimeout(function () {
+            liveResumeTimer = null;
+            if (!liveMode || !liveResumeAfterCommand) return;
+            if (!connected || memoRecording || cameraRecording) {
+              resumeLiveAfterCommand(1500); // tunggu perintah benar-benar selesai
+              return;
+            }
+            liveResumeAfterCommand = false;
+            setLiveMode(true);
+          }, delay || 800);
+        }
+        // Jaring pengaman aplikasi: sesi ditutup server padahal saklar
+        // masih nyala (mis. server versi lama menyerah) — nyalakan lagi
+        // sendiri setelah jeda, tanpa toggling.
+        function scheduleLiveRetry() {
+          if (!liveMode || liveRetryTimer) return;
+          liveRetryTimer = setTimeout(function () {
+            liveRetryTimer = null;
+            if (liveMode && connected && !liveActive && !memoRecording && !cameraRecording) setLiveMode(true);
+          }, 5000);
+        }
+
         // Watchdog: sesi Live kadang diam total (tidak ada respons model
         // padahal pengguna sudah bicara) tanpa pesan apa pun. Setiap 5
         // detik, periksa: pengguna sudah selesai bicara ≥20 detik DAN
         // model tidak memberi respons apa pun ≥20 detik -> sesi dianggap
         // macet, kirim live_restart (server membuka sesi baru tanpa
-        // mematikan saklar). Maks 2x restart otomatis; kalau masih macet,
-        // matikan saklar + pesan jelas (cadangan terakhir).
+        // mematikan saklar). Diulang terus selama saklar nyala — tidak
+        // ada menyerah, tidak ada toggling.
         function liveWatchdogTick() {
           if (!liveMode || !liveActive) return;
           var now = Date.now();
@@ -2843,11 +2963,8 @@
           var sinceRecv = lastLiveRecv ? (now - lastLiveRecv) : (now - liveSessionSince);
           if (sinceRecv < 20000) return; // model baru saja merespons
           lastLiveMicSpeech = 0; // lepas pengaman sampai ada ucapan baru
-          if (liveAutoRestarts >= 2) {
-            addSystem("Mode Live tidak merespons setelah dicoba pulihkan — ketuk lagi saklar Mode Live untuk mencoba.", true);
-            setLiveMode(false);
-            return;
-          }
+          // Tidak pernah menyerah dan tidak mematikan saklar: restart
+          // sesi lagi; server juga memulihkan sendiri dengan backoff.
           liveAutoRestarts++;
           liveSessionSince = now;
           setStatus("Mode Live — menyambungkan ulang…", true);

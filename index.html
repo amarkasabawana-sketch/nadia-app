@@ -764,7 +764,73 @@
           }
         });
 
+
         /* ---------- WebSocket ---------- */
+        /* ---------- lokasi (titik 📍) ----------
+           Titik terakhir disimpan di HP (localStorage) dan dikirim ulang
+           otomatis setiap WS (re)connect/ready, jadi putus sambungan /
+           restart sesi Live tidak lagi menghilangkan titik. Status
+           "diterima Nadia" hanya ditampilkan setelah ack dari server. */
+        var lastLocation = null;        // {lat, lon, at, accuracy}
+        var locationAckPending = false; // menunggu location_ack dari server
+        var locationAckManual = false;  // ack ini untuk ketukan manual 📍
+        var locationAckTimerId = null;
+        var locationAcquiring = false;
+        try {
+          var savedLoc = JSON.parse(localStorage.getItem("nadiaLastLocation") || "null");
+          if (savedLoc && isFinite(savedLoc.lat) && isFinite(savedLoc.lon) &&
+              Math.abs(savedLoc.lat) <= 90 && Math.abs(savedLoc.lon) <= 180 && savedLoc.at) {
+            lastLocation = savedLoc;
+          }
+        } catch (e) { /* localStorage tidak tersedia */ }
+        function storeLocation(loc) {
+          lastLocation = loc;
+          try { localStorage.setItem("nadiaLastLocation", JSON.stringify(loc)); } catch (e) {}
+        }
+        function sendLocationToServer(manual) {
+          if (!lastLocation || !ws || ws.readyState !== WebSocket.OPEN) return false;
+          try {
+            ws.send(JSON.stringify({ type: "location", lat: lastLocation.lat, lon: lastLocation.lon,
+              ts: lastLocation.at, accuracy: lastLocation.accuracy || null }));
+          } catch (e) { return false; }
+          locationAckPending = true;
+          if (manual) locationAckManual = true;
+          if (locationAckTimerId) clearTimeout(locationAckTimerId);
+          locationAckTimerId = setTimeout(function () {
+            locationAckTimerId = null;
+            if (locationAckPending && locationAckManual) {
+              locationAckPending = false;
+              locationAckManual = false;
+              setStatus("Titikmu sudah didapat tapi belum ada konfirmasi dari Nadia — tunggu sebentar, lalu ketuk 📍 lagi.", true);
+              addSystem("📍 Titik didapat, tapi Nadia belum mengonfirmasi. Tunggu sebentar lalu ketuk 📍 lagi.", true);
+            }
+          }, 8000);
+          return true;
+        }
+        function resendStoredLocation() {
+          // Kirim ulang titik tersimpan (maks. 24 jam) begitu server ready,
+          // diam-diam: ack-nya tidak mengganggu status Mode Live.
+          if (!lastLocation) return;
+          if (Date.now() - lastLocation.at > 24 * 60 * 60 * 1000) return;
+          sendLocationToServer(false);
+        }
+        function onLocationAck() {
+          var manual = locationAckManual;
+          locationAckPending = false;
+          locationAckManual = false;
+          if (locationAckTimerId) { clearTimeout(locationAckTimerId); locationAckTimerId = null; }
+          var btn = document.getElementById("locBtn");
+          if (btn) {
+            btn.classList.add("sent");
+            setTimeout(function () { btn.classList.remove("sent"); }, 5000);
+          }
+          if (manual) {
+            setStatus("📍 Lokasi diterima Nadia — sekarang tanya, misalnya 'cari apotek terdekat'.", true);
+            addSystem("📍 Lokasi diterima Nadia. Sekarang tanya saja, misalnya: cari apotek terdekat.");
+          }
+        }
+
+
         function connectWS() {
           // Sudah tersambung di socket ini: jangan ganggu sesi Live yang
           // sedang berjalan. Socket lama yang tertinggal (mis. percobaan
@@ -799,6 +865,7 @@
             switch (msg.type) {
               case "ready":
                 connected = true;
+                resendStoredLocation();
                 clearOfflineGrace();
                 banner.classList.remove("show");
                 awake = !wakeMode;
@@ -1033,6 +1100,16 @@
                 liveActive = false;
                 addSystem(msg.message || "Mode Live gagal dimulai.", true);
                 setLiveMode(false);
+                break;
+              case "location_ack":
+                onLocationAck();
+                break;
+              case "location_error":
+                locationAckPending = false;
+                locationAckManual = false;
+                if (locationAckTimerId) { clearTimeout(locationAckTimerId); locationAckTimerId = null; }
+                setStatus(msg.message || "Titik lokasi tidak diterima server — ketuk 📍 lagi.", true);
+                addSystem(msg.message || "📍 Titik lokasi tidak diterima server — ketuk 📍 lagi.", true);
                 break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
@@ -1586,15 +1663,43 @@
         /* ---------- kirim lokasi ---------- */
         var locBtn = document.getElementById("locBtn");
         locBtn.addEventListener("click", function () {
-          if (!connected || !ws || ws.readyState !== WebSocket.OPEN) { setStatus("Belum terhubung — lokasi belum terkirim.", true); return; }
-          if (!("geolocation" in navigator)) { setStatus("HP ini tidak mendukung lokasi.", true); return; }
-          setStatus("Mengambil lokasimu…", true);
+          if (locationAcquiring) { setStatus("Sedang mengambil titik lokasimu… tunggu sebentar.", true); return; }
+          if (!("geolocation" in navigator)) {
+            setStatus("HP/browser ini tidak mendukung lokasi.", true);
+            addSystem("📍 HP/browser ini tidak mendukung lokasi.", true);
+            return;
+          }
+          locationAcquiring = true;
+          locBtn.disabled = true;
+          setStatus("Mengambil titik lokasimu… tunggu sebentar (GPS bisa perlu beberapa detik).", true);
           navigator.geolocation.getCurrentPosition(function (pos) {
-            ws.send(JSON.stringify({ type: "location", lat: pos.coords.latitude, lon: pos.coords.longitude }));
-            locBtn.classList.add("sent");
-            setStatus("Lokasi terkirim — tanya Nadia arah dari lokasimu.", true);
-            setTimeout(function () { locBtn.classList.remove("sent"); }, 5000);
-          }, function () { setStatus("Lokasi ditolak — izinkan lokasi di browser lalu coba lagi.", true); }, { timeout: 10000 });
+            locationAcquiring = false;
+            locBtn.disabled = false;
+            storeLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude,
+              at: Date.now(), accuracy: pos.coords.accuracy || null });
+            if (sendLocationToServer(true)) {
+              setStatus("Titik didapat — mengirim ke Nadia, menunggu konfirmasi…", true);
+            } else {
+              // WS sedang putus/ reconnect: titik tersimpan dan terkirim
+              // otomatis begitu sambungan kembali (handler ready).
+              locationAckManual = true;
+              setStatus("Titik didapat — sambungan sedang kembali, titikmu akan terkirim otomatis ke Nadia.", true);
+              addSystem("📍 Titik didapat. Sambungan sedang kembali — titikmu terkirim otomatis begitu terhubung.");
+            }
+          }, function (err) {
+            locationAcquiring = false;
+            locBtn.disabled = false;
+            var text;
+            if (err && err.code === 1) {
+              text = "Izin lokasi ditolak — izinkan lokasi untuk situs ini di pengaturan browser/HP, lalu ketuk 📍 lagi.";
+            } else if (err && err.code === 3) {
+              text = "GPS belum dapat titik (kelamaan) — coba lagi di dekat jendela atau di luar ruangan, lalu ketuk 📍 lagi.";
+            } else {
+              text = "Titik lokasi belum tersedia — pastikan GPS/lokasi HP menyala, lalu ketuk 📍 lagi.";
+            }
+            setStatus(text, true);
+            addSystem("📍 " + text, true);
+          }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
         });
 
         /* ---------- hands-free mode (Otomatis) ---------- */

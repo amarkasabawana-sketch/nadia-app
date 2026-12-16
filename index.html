@@ -3634,6 +3634,11 @@
             }
             return false;
           }
+          // Rute media diklaim + elemen Live diputar DULU,
+          // baru mic dibuka: playback aktif sebelum getUserMedia
+          // menahan Android di rute media/Bluetooth.
+          try { livePlaybackContext(); } catch (e) {}
+          startMediaRouteGuard();
           // Izin ditolak (NotAllowed) tidak diulang tanpa ketukan
           // pengguna — chip teks kecil jadi gesturnya.
           requestLiveMicStream()
@@ -3641,6 +3646,7 @@
               if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
               liveStream = stream;
               liveMicErrorShown = ""; showMicPermitChip(false);
+              claimMediaRoute(); // tegaskan ulang sesudah mic aktif
               if (onMicOk) onMicOk();
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
@@ -3681,6 +3687,40 @@
           liveCapBuf = []; liveCapLen = 0;
         }
 
+        // Klaim rute MEDIA (bukan komunikasi): getUserMedia di
+        // Chrome Android membuka MODE_IN_COMMUNICATION sehingga
+        // rute bisa pindah dari speaker Bluetooth (A2DP/media)
+        // ke speaker tab/earpiece sesaat sesudah izin dicentang
+        // ulang. Deklarasikan sesi playback + MediaSession
+        // SEBELUM mic dibuka dan tegaskan ulang berkala; elemen
+        // media Live yang terus berputar (keepalive) menahan
+        // rute media seperti YouTube. Semua feature-detect.
+        var mediaRouteTimer = null;
+        function claimMediaRoute() {
+          try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+          try {
+            if ("mediaSession" in navigator) {
+              if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: "Nadia", artist: "Mode Live" });
+              navigator.mediaSession.playbackState = "playing";
+            }
+          } catch (e2) {}
+          ensureLiveMediaPlaying();
+        }
+        function startMediaRouteGuard() {
+          claimMediaRoute();
+          if (mediaRouteTimer) return;
+          mediaRouteTimer = setInterval(function () {
+            if (!liveMode) { clearInterval(mediaRouteTimer); mediaRouteTimer = null; return; }
+            claimMediaRoute();
+            try { if (livePlaybackCtx && livePlaybackCtx.state === "suspended") livePlaybackCtx.resume(); } catch (e) {}
+          }, 4000);
+          try {
+            if (navigator.mediaDevices && navigator.mediaDevices.addEventListener && !startMediaRouteGuard._dc) {
+              startMediaRouteGuard._dc = true;
+              navigator.mediaDevices.addEventListener("devicechange", function () { if (liveMode) claimMediaRoute(); });
+            }
+          } catch (e2) {}
+        }
         function ensureLiveMediaPlaying() {
           if (!livePlayer || !liveStreamDest || liveMediaFallback) return;
           if (!livePlayer.paused && !livePlayer.ended) return;

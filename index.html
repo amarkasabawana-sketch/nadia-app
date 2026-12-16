@@ -982,8 +982,8 @@
         /* ---------- Mic & speaker: bawaan awal, sederhana ----------
            Koreksi Chandra 2026-12-16: pengaturan mic/speaker aplikasi
            yang rumit (pemilih perangkat dan ducking) membuat HP ngebug. Kembali seperti semula:
-           mic asli HP lewat getUserMedia({ audio: true }) bawaan
-           browser, suara keluar mengikuti keluaran sistem HP
+           mic dikunci ke mic asli HP (getPhoneMicStream), suara
+           keluar mengikuti keluaran sistem HP
            (keluaran dipilih di HP/tab, bukan di aplikasi).
            Perintah saat musik berputar ditangani sisi server. */
 
@@ -1009,6 +1009,105 @@
         var sharedMicPromise = null;  // pengambilan pertama yang sedang jalan
         var sharedMicGen = 0;         // generasi: naik saat mic diserahkan ke SR siaga
         var lastWakeStopAt = 0;
+
+        /* KUNCI MIC ASLI HP (perbaikan 2026-12-16 19:23):
+           Bukti Chandra: bicara dekat HP tidak didengar, bicara dekat
+           speaker nirkabel baru didengar — mic ikut pindah ke speaker
+           (jalur telepon/HFP), padahal speaker hanya untuk suara
+           keluar. Sekarang mic bersama selalu diambil dari perangkat
+           mic bawaan HP (deviceId exact dari enumerateDevices, diingat
+           di localStorage); speaker tetap keluaran media sistem, jadi
+           suara Nadia/musik tetap masuk speaker dan besar. Tanpa UI
+           perangkat apa pun. Bila mic bawaan tidak teridentifikasi,
+           cadangan { audio: true } seperti semula. */
+        var nadiaPhoneMicId = null;
+        try { nadiaPhoneMicId = localStorage.getItem("nadiaPhoneMicId") || null; } catch (e) {}
+        function phoneMicScore(label) {
+          var l = String(label || "").toLowerCase();
+          if (!l) return 0;
+          if (/headset|hands.?free|wireless|usb|wired|earbud|earphone|headphone|blue.?tooth|\bsco\b|\bhfp\b/.test(l)) return -1;
+          if (/built.?in|internal|bawaan/.test(l)) return 3;
+          if (/phone|handset|telepon|hp\b/.test(l)) return 2;
+          if (/microphone|mic\b|mikrofon/.test(l)) return 1;
+          return 0;
+        }
+        function pickPhoneMic(devices) {
+          var extGroups = {};
+          (devices || []).forEach(function (d) {
+            if (d && d.kind === "audiooutput" && d.groupId && phoneMicScore(d.label) < 0) extGroups[d.groupId] = true;
+          });
+          var best = null, bestScore = 0;
+          (devices || []).forEach(function (d) {
+            if (!d || d.kind !== "audioinput" || !d.deviceId) return;
+            if (d.deviceId === "default" || d.deviceId === "communications") return;
+            if (d.groupId && extGroups[d.groupId]) return;
+            var sc = phoneMicScore(d.label);
+            if (sc > bestScore) { bestScore = sc; best = d; }
+          });
+          return best;
+        }
+        function getPhoneMicStream() {
+          var md = navigator.mediaDevices;
+          function gum(c) { return md.getUserMedia(c); }
+          function remember(id) {
+            nadiaPhoneMicId = id;
+            try { localStorage.setItem("nadiaPhoneMicId", id); } catch (e) {}
+          }
+          function forget() {
+            nadiaPhoneMicId = null;
+            try { localStorage.removeItem("nadiaPhoneMicId"); } catch (e) {}
+          }
+          function exact(id) {
+            return gum({ audio: { deviceId: { exact: id } } }).then(function (stream) {
+              remember(id); return stream;
+            });
+          }
+          function discover() {
+            var list = (md.enumerateDevices)
+              ? md.enumerateDevices().catch(function () { return []; })
+              : Promise.resolve([]);
+            return list.then(function (devices) {
+              var cand = pickPhoneMic(devices);
+              if (cand) {
+                return exact(cand.deviceId).catch(function (err) {
+                  if (err && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+                    forget(); return gum({ audio: true });
+                  }
+                  throw err;
+                });
+              }
+              // Label belum terbuka / mic bawaan belum teridentifikasi:
+              // ambil sekali (membuka izin+label), lalu periksa lagi.
+              return gum({ audio: true }).then(function (stream) {
+                if (!md.enumerateDevices) return stream;
+                return md.enumerateDevices().catch(function () { return []; }).then(function (devices2) {
+                  var cand2 = pickPhoneMic(devices2);
+                  if (!cand2) return stream;
+                  var track = stream.getAudioTracks && stream.getAudioTracks()[0];
+                  var curId = null;
+                  try { curId = track && track.getSettings && track.getSettings().deviceId; } catch (e) {}
+                  if (curId === cand2.deviceId) { remember(cand2.deviceId); return stream; }
+                  // Stream pertama ternyata mic speaker: lepas, jeda
+                  // settle Android, ambil mic bawaan HP secara exact.
+                  stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                  return new Promise(function (res) { setTimeout(res, 300); })
+                    .then(function () { return exact(cand2.deviceId); })
+                    .catch(function () { return gum({ audio: true }); });
+                });
+              });
+            });
+          }
+          if (nadiaPhoneMicId) {
+            return exact(nadiaPhoneMicId).catch(function (err) {
+              if (err && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
+                forget(); return discover();
+              }
+              throw err;
+            });
+          }
+          return discover();
+        }
+        /* ---------- akhir mic asli HP ---------- */
         var wakeRecRunning = false;   // SpeechRecognition benar-benar jalan
         var wakeReleaseWaiters = [];
         function micCancelledError() {
@@ -1062,7 +1161,7 @@
             var gen = sharedMicGen;
             sharedMicPromise = waitWakeMicReleased().then(function () {
               if (gen !== sharedMicGen) throw micCancelledError();
-              return navigator.mediaDevices.getUserMedia({ audio: true });
+              return getPhoneMicStream();
             }).then(function (stream) {
               if (gen !== sharedMicGen) {
                 // Siaga SR keburu mulai: jangan tahan mic di tengah SR.

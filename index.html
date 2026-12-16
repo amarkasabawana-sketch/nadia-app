@@ -90,6 +90,8 @@
       }
       .nadia-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
       @keyframes nadia-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+      body.music-playing .nadia-face, body.music-playing .nadia-face.speaking,
+      body.music-playing .nadia-face.thinking, body.music-playing .header-avatar img { animation: none !important; }
       .nadia-face.speaking { animation: nadia-breathe 4s ease-in-out infinite, nadia-speak .9s ease-in-out infinite; }
       @keyframes nadia-speak { 0%, 100% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 10px 1px var(--accent); } 50% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 22px 5px var(--accent); } }
       .nadia-face.listening { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 12px 1px #7dd3fc; }
@@ -328,6 +330,12 @@
         border-radius: 999px;
         transition: width .08s linear;
       }
+      .mic-meter-row {
+        display: flex; align-items: center; justify-content: center;
+        gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted, #94a3b8);
+      }
+      .mic-meter { width: 110px; }
+      #micMeterState { min-width: 64px; text-align: left; font-weight: 700; }
 
       /* ---------- Controls ---------- */
       .controls {
@@ -561,6 +569,7 @@
         <span id="memoTimer">0:00</span>
         <button type="button" id="memoStopBtn">■ BERHENTI</button>
       </div>
+      <div class="mic-meter-row" id="micMeterRow"><span>🎙 Suara masuk</span><div class="meter mic-meter" aria-hidden="true"><div id="micMeterFill"></div></div><span id="micMeterState"></span></div>
       <p class="sleep-hint">Kalau Nadia tidak menjawab, backend mungkin sedang tidur — ketuk Bangunkan server, tunggu sebentar, aplikasi tersambung sendiri.</p>
     </div>
 
@@ -2569,6 +2578,7 @@
         // memakainya supaya ucapan ditujukan ke Nadia di tengah lagu
         // tidak ditelan [DIAM] dan "cari lagu lain" = lagu berikutnya.
         function reportMusicState() {
+          try { document.body.classList.toggle("music-playing", musicIsPlaying()); } catch (e) {}
           try {
             if (ws && ws.readyState === WebSocket.OPEN) {
               ws.send(JSON.stringify({ type: "music_state", playing: musicIsPlaying(), queue: ytQueue.length > 0 }));
@@ -2673,12 +2683,13 @@
             if (!ytPlayer) {
               ytPlayer = new window.YT.Player("ytPlayerWrap", {
                 videoId: ytQueue[0].videoId,
-                playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+                playerVars: { autoplay: 1, playsinline: 1, rel: 0, vq: 'small' },
                 events: {
-                  onReady: function (e) { ytReady = true; try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
+                  onReady: function (e) { ytReady = true; try { if (e.target.setPlaybackQuality) e.target.setPlaybackQuality('small'); } catch (err) {} try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
-                    if (e.data === 1) { musicWasPlaying = true; reportMusicState(); showBigPlay(false); if (typeof claimMediaSession === "function") claimMediaSession((ytQueue[ytIndex] || {}).title || "Musik dari YouTube"); }
+                    if (e.data === 1) { musicWasPlaying = true; try { if (ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality('small'); } catch (err) {} reportMusicState(); if (typeof ensureMicAlive === "function") ensureMicAlive("musik-mulai"); showBigPlay(false); if (typeof claimMediaSession === "function") claimMediaSession((ytQueue[ytIndex] || {}).title || "Musik dari YouTube"); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
+                    if (e.data !== 1) reportMusicState();
                   },
                   onError: function () {
                     // Embed dimatikan -> kandidat berikutnya; kandidat
@@ -3567,7 +3578,9 @@
         function pcm16ToBase64(pcm) {
           var bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.length * 2);
           var bin = "";
-          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          for (var i = 0; i < bytes.length; i += 8192) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+          }
           return btoa(bin);
         }
         function base64ToFloat32(b64) {
@@ -3613,17 +3626,20 @@
           // Lacak ucapan untuk watchdog: hitung RMS chunk ini; kalau ada
           // suara (bukan hening), catat waktunya — dipakai untuk mendeteksi
           // sesi yang diam padahal pengguna sudah bicara.
-          var sumSq = 0;
-          for (var ri = 0; ri < float32.length; ri++) sumSq += float32[ri] * float32[ri];
-          var micRms = float32.length ? Math.sqrt(sumSq / float32.length) : 0;
+          var sumSq = 0, rmsN = 0;
+          for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; }
+          var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           if (micRms > 0.015) lastLiveMicSpeech = Date.now();
+          if (typeof noteMicChunk === "function") noteMicChunk(micRms);
           // Musik jalan: turunkan volume musik begitu Chandra bicara,
           // mic tetap mengirim ke Live seperti biasa (tidak dijeda).
           if (typeof noteMicLevel === "function") noteMicLevel(micRms);
-          // Kumpulkan ~100 ms dulu supaya tidak membanjiri WS dengan paket 2,6 ms.
+          // Kumpulkan ~200 ms dulu: separuh pesan WS + proses main
+          // thread (HP Chandra lag/panas saat musik+Live), latensi
+          // tambahannya tidak terasa untuk percakapan.
           liveCapBuf.push(float32);
           liveCapLen += float32.length;
-          var need = Math.floor((liveCtx ? liveCtx.sampleRate : 48000) * 0.1);
+          var need = Math.floor((liveCtx ? liveCtx.sampleRate : 48000) * 0.2);
           if (liveCapLen < need) return;
           var all = new Float32Array(liveCapLen);
           var off = 0;
@@ -3634,6 +3650,127 @@
           if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(b64, micRms); return; }
           try { ws.send(JSON.stringify({ type: "live_audio", data: b64 })); if (typeof noteWsFrame === "function") noteWsFrame(); }
           catch (e) { bufferPendingLiveAudio(b64, micRms); }
+        }
+
+
+        /* ---------- Kesehatan mic saat musik berputar ----------
+           Keluhan Chandra 2026-12-16 12:38: "Suarku gak masuk di sana
+           waktu musik mutar, apa kehalang musik si nadia". Log server:
+           perintah jalan sebelum lagu, NOL transkrip setelah lagu
+           mulai. PCM di kode TIDAK digating musik, jadi yang putus
+           adalah jalurnya di HP: Android bisa membisukan track mic
+           (audio focus YouTube / rute Bluetooth), AudioContext
+           tangkap bisa tertidur (suspended/interrupted), dan
+           echoCancellation/noiseSuppression bisa menelan suara di
+           atas musik. Perbaikannya: EC/NS/AGC dimatikan untuk mic
+           Live (mic wireless dekat mulut, musik dari sound Bluetooth
+           terpisah), track/context dipantau, mic diambil ulang
+           otomatis bila bisu/mati — sesi Live TIDAK ditutup — plus
+           meter "Suara masuk" yang terlihat dan statistik RMS ke
+           server tiap 15 dtk selagi musik (tanpa isi suara) supaya
+           kelihatan suara benar-benar masuk atau tidak. */
+        var micStats = { max: 0, sum: 0, n: 0, chunks: 0, lastChunkAt: 0, lastSentAt: 0 };
+        var micMeterAt = 0, micHealthTimer = null, micMutedSince = 0;
+        var micReacquireAt = 0, micReacquireCount = 0, micReacquireWindowAt = 0;
+        function micTrack() {
+          try { return liveStream && liveStream.getAudioTracks ? liveStream.getAudioTracks()[0] : null; } catch (e) { return null; }
+        }
+        function noteMicChunk(rms) {
+          var now = Date.now();
+          micStats.lastChunkAt = now; micStats.chunks++;
+          micStats.sum += rms; micStats.n++;
+          if (rms > micStats.max) micStats.max = rms;
+          if (now - micMeterAt >= 250) {
+            micMeterAt = now;
+            var fill = document.getElementById("micMeterFill");
+            if (fill) fill.style.width = Math.min(100, Math.round(rms * 260)) + "%";
+            var st = document.getElementById("micMeterState");
+            if (st) st.textContent = rms > 0.02 ? "terdengar" : "";
+          }
+        }
+        function sendMicStats(eventName) {
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          var t = micTrack();
+          var msg = {
+            type: "mic_stats",
+            rmsMax: Math.round(micStats.max * 10000) / 10000,
+            rmsAvg: micStats.n ? Math.round((micStats.sum / micStats.n) * 10000) / 10000 : 0,
+            chunks: micStats.chunks,
+            sinceChunkMs: micStats.lastChunkAt ? Date.now() - micStats.lastChunkAt : -1,
+            track: t ? t.readyState : "none",
+            muted: t ? Boolean(t.muted) : false,
+            enabled: t ? Boolean(t.enabled) : false,
+            ctx: liveCtx ? liveCtx.state : "none",
+            music: typeof musicIsPlaying === "function" ? musicIsPlaying() : false
+          };
+          if (eventName) msg.event = String(eventName).slice(0, 40);
+          try { ws.send(JSON.stringify(msg)); } catch (e) {}
+          micStats.max = 0; micStats.sum = 0; micStats.n = 0; micStats.chunks = 0;
+          micStats.lastSentAt = Date.now();
+        }
+        function relaxMicProcessing() {
+          var t = micTrack();
+          if (!t || !t.applyConstraints) return;
+          try {
+            var p = t.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+            if (p && p.catch) p.catch(function () {});
+          } catch (e) {}
+        }
+        function reacquireLiveMic(reason) {
+          var now = Date.now();
+          if (!liveMode) return;
+          if (now - micReacquireAt < 8000) return; // anti-loop
+          if (now - micReacquireWindowAt > 60000) { micReacquireWindowAt = now; micReacquireCount = 0; }
+          if (micReacquireCount >= 3) return;
+          micReacquireAt = now; micReacquireCount++;
+          sendMicStats("ambil-ulang:" + reason);
+          stopLiveCapture();
+          // Sesi Live di server tetap hidup; PCM lanjut begitu mic baru
+          // terbuka. Tanpa live_start ulang, tanpa toggling saklar.
+          startLiveCapture(null);
+        }
+        function ensureMicAlive(reason) {
+          if (!liveMode) return;
+          relaxMicProcessing();
+          // Suara kecil di speaker telinga = HP masuk mode komunikasi.
+          // EC/NS/AGC mati membantu; tegaskan lagi keluaran ke sound
+          // Bluetooth (setSinkId) supaya suara Nadia tidak ke telinga.
+          if (reason === "musik-mulai" && typeof applyAudioOutput === "function") applyAudioOutput();
+          try { if (liveCtx && liveCtx.state !== "running") liveCtx.resume(); } catch (e) {}
+          try { if (livePlaybackCtx && livePlaybackCtx.state !== "running") livePlaybackCtx.resume(); } catch (e) {}
+          var t = micTrack();
+          if ((liveActive || liveRecovering) && (!t || t.readyState === "ended")) { reacquireLiveMic(reason || "track-mati"); return; }
+          if (t && t.muted && micMutedSince && Date.now() - micMutedSince > 1500) { reacquireLiveMic("track-bisu"); return; }
+          if (reason === "musik-mulai") sendMicStats("musik-mulai");
+        }
+        function attachMicTrackHandlers(stream) {
+          try {
+            var t = stream && stream.getAudioTracks ? stream.getAudioTracks()[0] : null;
+            if (!t) return;
+            t.onmute = function () {
+              micMutedSince = Date.now();
+              sendMicStats("track-mute");
+              setTimeout(function () { ensureMicAlive("track-mute"); }, 1600);
+            };
+            t.onunmute = function () { micMutedSince = 0; sendMicStats("track-unmute"); };
+            t.onended = function () { sendMicStats("track-ended"); reacquireLiveMic("track-ended"); };
+          } catch (e) {}
+        }
+        function startMicHealth() {
+          if (micHealthTimer) return;
+          micHealthTimer = setInterval(function () {
+            if (!liveMode) return;
+            ensureMicAlive("cek");
+            var now = Date.now();
+            // Statistik berkala selagi musik: bukti suara masuk/tidak.
+            if (typeof musicIsPlaying === "function" && musicIsPlaying() && now - micStats.lastSentAt >= 15000) sendMicStats(null);
+            // Chunk berhenti total padahal sesi hidup: context tertidur
+            // atau worklet mati -> bangunkan, lalu ambil ulang mic.
+            if ((liveActive || liveRecovering) && micStats.lastChunkAt && now - micStats.lastChunkAt > 4000) {
+              try { if (liveCtx && liveCtx.state !== "running") liveCtx.resume(); } catch (e) {}
+              if (now - micStats.lastChunkAt > 7000) reacquireLiveMic("chunk-berhenti");
+            }
+          }, 2000);
         }
 
         function startLiveProcessorFallback(src) {
@@ -3666,26 +3803,42 @@
             }
             return false;
           }
-          navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } })
+          // EC/NS/AGC MATI: pemrosesan itu bisa menelan suara Chandra
+          // saat musik dari sound Bluetooth masuk mic. Mic wireless
+          // dekat mulut, jadi suara mentah justru paling jelas.
+          navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } })
+            .catch(function () { return navigator.mediaDevices.getUserMedia({ audio: true }); })
             .then(function (stream) {
               if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
               liveStream = stream;
+              attachMicTrackHandlers(stream);
+              relaxMicProcessing();
+              startMicHealth();
               if (onMicOk) onMicOk();
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
                 if (!AC) throw new Error("no AudioContext");
                 liveCtx = new AC();
-                if (liveCtx.state === "suspended") liveCtx.resume();
+                if (liveCtx.state !== "running") liveCtx.resume();
+                liveCtx.onstatechange = function () {
+                  if (liveMode && liveCtx && liveCtx.state !== "running") { try { liveCtx.resume(); } catch (e) {} }
+                };
                 var src = liveCtx.createMediaStreamSource(stream);
                 // AudioWorklet (modern): prosesor kecil di-inline lewat Blob
                 // URL supaya tidak perlu file worklet terpisah.
-                var code = "class N extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0;}process(i){var c=i[0]&&i[0][0];if(c){this.b.push(c.slice(0));this.n+=c.length;if(this.n>=4800){var o=new Float32Array(this.n);var f=0;for(var k=0;k<this.b.length;k++){o.set(this.b[k],f);f+=this.b[k].length;}this.b=[];this.n=0;this.port.postMessage(o);}}return true;}}registerProcessor('nadia-live-in',N);";
+                var code = "class N extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0;}process(i){var c=i[0]&&i[0][0];if(c){this.b.push(c.slice(0));this.n+=c.length;if(this.n>=9600){var o=new Float32Array(this.n);var f=0;for(var k=0;k<this.b.length;k++){o.set(this.b[k],f);f+=this.b[k].length;}this.b=[];this.n=0;this.port.postMessage(o);}}return true;}}registerProcessor('nadia-live-in',N);";
                 var url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
                 liveCtx.audioWorklet.addModule(url).then(function () {
                   if (!liveMode || !liveStream) return;
                   liveWorkletNode = new AudioWorkletNode(liveCtx, "nadia-live-in");
                   liveWorkletNode.port.onmessage = function (e) { sendLivePcm(e.data); };
                   src.connect(liveWorkletNode);
+                  // Sambungkan ke destination lewat gain 0 supaya graf
+                  // audio benar-benar ditarik browser (worklet tanpa
+                  // keluaran bisa berhenti diproses di sebagian HP).
+                  var muteGain = liveCtx.createGain(); muteGain.gain.value = 0;
+                  liveWorkletNode.connect(muteGain);
+                  muteGain.connect(liveCtx.destination);
                 }).catch(function () { startLiveProcessorFallback(src); });
               } catch (e) { startLiveProcessorFallback(null); }
             })
@@ -3715,7 +3868,7 @@
           try {
             var AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return null;
-            livePlaybackCtx = new AC({ sampleRate: 24000 });
+            livePlaybackCtx = new AC({ sampleRate: 24000, latencyHint: 'playback' });
             // Rantai volume Live: sumber -> gain (slider, s/d 150%) ->
             // kompresor (jaga boost tidak pecah) -> speaker.
             liveGainNode = livePlaybackCtx.createGain();
@@ -3737,7 +3890,7 @@
           try { f32 = base64ToFloat32(b64); } catch (e) { return; }
           if (!f32.length) return;
           livePlayQueue.push(f32);
-          if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);
+          if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 100);
           scheduleLivePlayback();
         }
         function scheduleLivePlayback() {

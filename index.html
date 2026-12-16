@@ -3566,11 +3566,11 @@
           if (chip) chip.classList.toggle("show", Boolean(show));
         }
         function requestLiveMicStream() {
-          // Seperti semula yang jernih: constraint bawaan browser
-          // (echo cancellation/noise suppression/AGC bawaan HP).
-          // Mematikannya hari ini membuat suara seperti telepon,
-          // kemresek, dan HP terasa ngebug (Chandra 2026-12-16).
-          return navigator.mediaDevices.getUserMedia({ audio: true });
+          // Baseline awal (99b944d, 2026-12-14) persis: echo
+          // cancellation + noise suppression eksplisit, mono.
+          // EC inilah yang menahan gema suara Nadia dari speaker
+          // Bluetooth dekat mic HP supaya tidak jadi giliran terus.
+          return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
         }
         function handleLiveMicError(err) {
           var name = (err && err.name) || "";
@@ -3631,26 +3631,17 @@
                 var AC = window.AudioContext || window.webkitAudioContext;
                 if (!AC) throw new Error("no AudioContext");
                 liveCtx = new AC();
-                if (liveCtx.state !== "running") liveCtx.resume();
-                liveCtx.onstatechange = function () {
-                  if (liveMode && liveCtx && liveCtx.state !== "running") { try { liveCtx.resume(); } catch (e) {} }
-                };
+                if (liveCtx.state === "suspended") liveCtx.resume();
                 var src = liveCtx.createMediaStreamSource(stream);
                 // AudioWorklet (modern): prosesor kecil di-inline lewat Blob
                 // URL supaya tidak perlu file worklet terpisah.
-                var code = "class N extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0;}process(i){var c=i[0]&&i[0][0];if(c){this.b.push(c.slice(0));this.n+=c.length;if(this.n>=4800){var o=new Float32Array(this.n);var f=0;for(var k=0;k<this.b.length;k++){o.set(this.b[k],f);f+=this.b[k].length;}this.b=[];this.n=0;this.port.postMessage(o);}}return true;}}registerProcessor('nadia-live-in',N);";
+                var code = "class N extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('nadia-live-in',N);";
                 var url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
                 liveCtx.audioWorklet.addModule(url).then(function () {
                   if (!liveMode || !liveStream) return;
                   liveWorkletNode = new AudioWorkletNode(liveCtx, "nadia-live-in");
                   liveWorkletNode.port.onmessage = function (e) { sendLivePcm(e.data); };
                   src.connect(liveWorkletNode);
-                  // Sambungkan ke destination lewat gain 0 supaya graf
-                  // audio benar-benar ditarik browser (worklet tanpa
-                  // keluaran bisa berhenti diproses di sebagian HP).
-                  var muteGain = liveCtx.createGain(); muteGain.gain.value = 0;
-                  liveWorkletNode.connect(muteGain);
-                  muteGain.connect(liveCtx.destination);
                 }).catch(function () { startLiveProcessorFallback(src); });
               } catch (e) { startLiveProcessorFallback(null); }
             })
@@ -3680,22 +3671,18 @@
           try {
             var AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return null;
-            // Kualitas jernih seperti semula (Chandra 2026-12-16:
-            // "suara nadia kecil berisik kemresek", "tidak seperti
-            // biasanya jernih"): JANGAN paksa konteks 24 kHz +
-            // latencyHint playback — HP/sound Bluetooth me-resample
-            // kasar dan buffer besar membuat bunyi kecil/kemresek.
-            // Konteks laju bawaan HP (umumnya 48 kHz), buffer 24 kHz
-            // dari Live di-resample halus oleh browser, persis
-            // seperti sebelum perubahan hemat CPU hari ini.
-            livePlaybackCtx = new AC({ latencyHint: 'interactive' });
-            // Rantai volume Live: sumber -> gain (slider) -> speaker,
-            // tanpa kompresor (kompresor hari ini memompa/mengecilkan
-            // suara; semula jernih tanpa itu).
+            // Baseline awal (99b944d) persis: konteks 24 kHz.
+            livePlaybackCtx = new AC({ sampleRate: 24000 });
+            // Tambahan volume: sumber -> gain (slider) -> speaker.
             liveGainNode = livePlaybackCtx.createGain();
             liveGainNode.gain.value = nadiaVolume;
             liveGainNode.connect(livePlaybackCtx.destination);
-            routeToBluetoothSpeaker(livePlaybackCtx);
+            // Tambahan tombol Bluetooth: terapkan perangkat yang
+            // diingat saja, TANPA enumerateDevices di sini (enumerate
+            // hanya saat aplikasi dibuka / tombol diketuk pertama).
+            if (btOn && btDeviceId && typeof livePlaybackCtx.setSinkId === "function") {
+              try { var btPr = livePlaybackCtx.setSinkId(btDeviceId); if (btPr && btPr.catch) btPr.catch(function () {}); } catch (e) {}
+            }
             if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
@@ -3746,19 +3733,27 @@
           var anyLabel = outs.some(function (d) { return !!(d.label || "").trim(); });
           return anyLabel ? null : (outs[0] || null);
         }
+        var btRouteInFlight = null;
         function routeToBluetoothSpeaker(ctx) {
           btRouteTried = true;
           paintBtBtn();
           if (!btOn) { applyBtSink(""); return Promise.resolve(false); }
+          // Perangkat sudah diingat: langsung pakai, JANGAN
+          // enumerate berulang tiap ketuk/buka. Ketuk tombol BT
+          // hanya mengganti sink keluaran — tidak menyentuh mic,
+          // sesi Live, atau koneksi sama sekali.
+          if (btDeviceId) { applyBtSink(btDeviceId); return Promise.resolve(true); }
+          if (btRouteInFlight) return btRouteInFlight;
           if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve(false);
-          return navigator.mediaDevices.enumerateDevices().then(function (devs) {
+          btRouteInFlight = navigator.mediaDevices.enumerateDevices().then(function (devs) {
             var bt = findBtOutput(devs);
             if (!bt) return false;
             btDeviceId = bt.deviceId;
             try { localStorage.setItem("nadiaBtDeviceId", btDeviceId); } catch (e) {}
             applyBtSink(btDeviceId);
             return true;
-          }).catch(function () { return false; });
+          }).catch(function () { return false; }).then(function (ok) { btRouteInFlight = null; return ok; });
+          return btRouteInFlight;
         }
         function btStatus(text, isError) {
           setStatus(text, isError);
@@ -3784,34 +3779,27 @@
           try { f32 = base64ToFloat32(b64); } catch (e) { return; }
           if (!f32.length) return;
           livePlayQueue.push(f32);
-          if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 25);
+          if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);
           scheduleLivePlayback();
         }
         function scheduleLivePlayback() {
           var ctx = livePlaybackCtx;
           if (!ctx || !livePlayQueue.length) return;
           if (ctx.state === "suspended") ctx.resume();
-          // Jitter buffer: mulai putar ~180 ms setelah chunk pertama
-          // tiba, jadwalkan 0,6 dtk ke depan (timer 25 ms) supaya
-          // main thread yang sibuk tidak membuat celah kemresek.
-          // Semua chunk antrean digabung jadi SATU buffer: batas
-          // antar-chunk tidak lagi jadi klik/kemresek.
-          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.35;
-          if (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.6) {
-            var total = 0;
-            for (var qi = 0; qi < livePlayQueue.length; qi++) total += livePlayQueue[qi].length;
-            var merged = new Float32Array(total);
-            var moff = 0;
-            while (livePlayQueue.length) { var qc = livePlayQueue.shift(); merged.set(qc, moff); moff += qc.length; }
-            var buf = ctx.createBuffer(1, merged.length, 24000);
-            buf.getChannelData(0).set(merged);
+          // Baseline awal (99b944d) persis: jitter buffer ~120 ms,
+          // jadwalkan 0,3 dtk ke depan, chunk per chunk.
+          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.12;
+          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.3) {
+            var chunk = livePlayQueue.shift();
+            var buf = ctx.createBuffer(1, chunk.length, 24000);
+            buf.getChannelData(0).set(chunk);
             var src = ctx.createBufferSource();
             src.buffer = buf;
             src.connect(liveGainNode || ctx.destination);
-            try { src.start(livePlayTime); } catch (e) { return; }
+            try { src.start(livePlayTime); } catch (e) { continue; }
             livePlaySources.push(src);
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
-            livePlayTime += merged.length / 24000;
+            livePlayTime += chunk.length / 24000;
           }
           if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; setTimeout(function () { if (typeof unduckMusic === "function") unduckMusic(); }, 800); }
         }

@@ -473,7 +473,7 @@
       .music-btns { display:flex; gap:8px; margin-top:10px; }
       .music-btns button { flex:1; padding:11px 4px; border-radius:12px; border:0; background:#0ea5e9; color:#fff; font-weight:800; font-size:14px; }
       .music-btns button.secondary { background:#334155; }
-      #musicBigPlay { display:none; width:100%; margin-top:10px; padding:16px; border-radius:14px; border:0; background:#dc2626; color:#fff; font-weight:900; font-size:18px; }
+      #musicBigPlay { display:none; box-sizing:border-box; width:100%; margin-top:10px; padding:16px; border-radius:14px; border:0; background:#dc2626; color:#fff; font-weight:900; font-size:17px; text-align:center; text-decoration:none; }
     </style>
   </head>
   <body>
@@ -527,7 +527,7 @@
     <div class="music-panel" id="musicPanel" aria-hidden="true">
       <p class="music-title" id="musicTitle">🎵 Musik</p>
       <div id="ytPlayerWrap"></div>
-      <button type="button" id="musicBigPlay">▶ Putar</button>
+      <a id="musicBigPlay" href="#" target="_blank" rel="noopener">▶ Putar di YouTube</a>
       <div class="music-btns">
         <button type="button" id="musicPauseBtn">⏸ Jeda</button>
         <button type="button" id="musicNextBtn">⏭ Berikutnya</button>
@@ -1018,7 +1018,7 @@
                     a.href = msg.url;
                     a.target = "_blank";
                     a.rel = "noopener";
-                    a.textContent = "▶ Buka di " + (msg.platform === "spotify" ? "Spotify" : "YouTube");
+                    a.textContent = msg.label || ("▶ Buka di " + (msg.platform === "spotify" ? "Spotify" : "YouTube"));
                     a.style.display = "block";
                     a.style.marginTop = "10px";
                     a.style.padding = "12px 16px";
@@ -2212,9 +2212,20 @@
           var prev = window.onYouTubeIframeAPIReady;
           window.onYouTubeIframeAPIReady = function () { if (prev) prev(); cb(); };
         }
+        // Tombol besar cadangan: membuka VIDEO PERSISNYA di YouTube
+        // (watch?v=ID + autoplay), bukan halaman hasil pencarian, dan
+        // berlabel judul lagunya. Muncul hanya bila putar langsung di
+        // aplikasi gagal (autoplay diblokir HP / embed dimatikan /
+        // API pemutar tidak termuat).
         function showBigPlay(show) {
           var b = document.getElementById("musicBigPlay");
-          if (b) b.style.display = show ? "block" : "none";
+          if (!b) return;
+          if (show && ytQueue.length) {
+            var v = ytQueue[ytIndex] || ytQueue[0];
+            b.href = "https://www.youtube.com/watch?v=" + encodeURIComponent(v.videoId) + "&autoplay=1";
+            b.textContent = "▶ Putar di YouTube: " + (v.title || "lagu ini");
+          }
+          b.style.display = show ? "block" : "none";
         }
         function playYtIndex(i) {
           if (!ytQueue.length) return;
@@ -2242,6 +2253,8 @@
           ytQueue = videos; ytIndex = 0;
           var panel = document.getElementById("musicPanel");
           if (panel) { panel.classList.add("show"); panel.setAttribute("aria-hidden", "false"); }
+          // API pemutar tidak termuat dalam 6 detik -> tombol video persisnya.
+          setTimeout(function () { if (!ytReady) showBigPlay(true); }, 6000);
           loadYtApi(function () {
             if (!ytPlayer) {
               ytPlayer = new window.YT.Player("ytPlayerWrap", {
@@ -2253,7 +2266,12 @@
                     if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
                   },
-                  onError: function () { playYtIndex(ytIndex + 1); } // embed dimatikan -> hasil berikutnya
+                  onError: function () {
+                    // Embed dimatikan -> kandidat berikutnya; kandidat
+                    // terakhir pun gagal -> tombol video persisnya.
+                    if (ytIndex + 1 < ytQueue.length) playYtIndex(ytIndex + 1);
+                    else showBigPlay(true);
+                  }
                 }
               });
               var t = document.getElementById("musicTitle");
@@ -2293,8 +2311,8 @@
           try { if (ytPlayer && ytReady) ytPlayer.playVideo(); } catch (e) {}
         }
         (function () {
-          var big = document.getElementById("musicBigPlay");
-          if (big) big.addEventListener("click", function () { showBigPlay(false); controlDirectMusic("resume"); });
+          // musicBigPlay adalah tautan <a> ke video persisnya di YouTube;
+          // ketukan pengguna membuka watch?v=ID&autoplay=1 langsung.
           var pause = document.getElementById("musicPauseBtn");
           if (pause) pause.addEventListener("click", function () {
             try {

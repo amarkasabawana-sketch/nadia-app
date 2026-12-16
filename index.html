@@ -2760,11 +2760,14 @@
         // Lapor ke server musik sedang jalan + ada antrean: perintah
         // Chandra di tengah lagu ditangani sisi server (ekstraksi
         // perintah dari lirik), tanpa pengaturan audio tambahan di HP.
-        function reportMusicState() {
-          try { document.body.classList.toggle("music-playing", musicIsPlaying()); } catch (e) {}
+        function reportMusicState(stopped) {
+          try { document.body.classList.toggle("music-playing", !stopped && musicIsPlaying()); } catch (e) {}
           try {
             if (ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: "music_state", playing: musicIsPlaying(), queue: ytQueue.length > 0 }));
+              // stopped=true: musik ditutup (manual/perintah) — server
+              // mereset gerbang lirik seketika supaya ucapan Chandra
+              // berikutnya didengar, bukan dibuang (2026-12-17).
+              ws.send(JSON.stringify({ type: "music_state", playing: !stopped && musicIsPlaying(), queue: !stopped && ytQueue.length > 0, stopped: Boolean(stopped) }));
             }
           } catch (e) {}
         }
@@ -2850,7 +2853,8 @@
           });
         }
         function controlDirectMusic(action) {
-          setTimeout(function () { if (typeof reportMusicState === "function") reportMusicState(); }, 300);
+          if (action === "stop") reportMusicState(true);
+          setTimeout(function () { if (typeof reportMusicState === "function") reportMusicState(action === "stop"); }, 300);
           if (!ytPlayer || !ytReady) {
             if (action === "stop") { var p = document.getElementById("musicPanel"); if (p) p.classList.remove("show"); }
             return;
@@ -2860,7 +2864,7 @@
             else if (action === "resume") { ytPlayer.playVideo(); armMusicAutoplayCheck(); }
             else if (action === "next") playYtIndex(ytIndex + 1);
             else if (action === "stop") {
-              ytPlayer.stopVideo(); musicWasPlaying = false; musicDucked = false;
+              ytPlayer.stopVideo(); musicWasPlaying = false; musicDucked = false; ytQueue = []; ytIndex = 0;
               var panel = document.getElementById("musicPanel");
               if (panel) { panel.classList.remove("show"); panel.setAttribute("aria-hidden", "true"); }
             }
@@ -2878,7 +2882,7 @@
           var pause = document.getElementById("musicPauseBtn");
           if (pause) pause.addEventListener("click", function () {
             try {
-              if (ytPlayer && ytReady && ytPlayer.getPlayerState() === 1) { ytPlayer.pauseVideo(); pause.textContent = "▶ Lanjut"; }
+              if (ytPlayer && ytReady && ytPlayer.getPlayerState() === 1) { ytPlayer.pauseVideo(); pause.textContent = "▶ Lanjut"; setTimeout(reportMusicState, 300); }
               else { controlDirectMusic("resume"); pause.textContent = "⏸ Jeda"; }
             } catch (e) {}
           });

@@ -2319,11 +2319,36 @@
         }
 
         var autoMicRequest = null; // permintaan mic Otomatis yang sedang jalan
+        var handedMicStream = null; // stream mic hidup yang diserahkan antar-mode tanpa dimatikan
         function startAutoMic() {
           if (!autoMode || autoStream || autoMicRequest || memoRecording || liveMode) return;
           if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
+          if (handedMicStream) {
+            var hs = handedMicStream; handedMicStream = null;
+            if (hs.getTracks().some(function (t) { return t.readyState === "live"; })) {
+              autoStream = hs;
+              try {
+                var AC2 = window.AudioContext || window.webkitAudioContext;
+                if (AC2) {
+                  autoCtx = new AC2();
+                  if (autoCtx.state === "suspended") autoCtx.resume();
+                  var src2 = autoCtx.createMediaStreamSource(hs);
+                  autoAnalyser = autoCtx.createAnalyser();
+                  autoAnalyser.fftSize = 512;
+                  src2.connect(autoAnalyser);
+                }
+              } catch (e) { autoAnalyser = null; }
+              if (autoAnalyser && !autoVadTimer) {
+                vadLoudSince = 0; vadLastLoudAt = 0;
+                autoVadTimer = setInterval(vadTick, 50);
+              }
+              updateAutoStatus();
+              return;
+            }
+            hs.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          }
           var req = { cancelled: false };
           autoMicRequest = req;
           var wanted = function () {
@@ -2366,14 +2391,21 @@
             });
         }
 
-        function stopAutoMic() {
+        function stopAutoMic(keepStream) {
           if (autoMicRequest) { autoMicRequest.cancelled = true; autoMicRequest = null; }
           stopAutoRecording(false);
           if (autoVadTimer) { clearInterval(autoVadTimer); autoVadTimer = null; }
           autoAnalyser = null;
           if (autoCtx) { try { autoCtx.close(); } catch (e) {} autoCtx = null; }
           if (autoStream) {
-            autoStream.getTracks().forEach(function (t) { t.stop(); });
+            // Serahkan stream yang MASIH HIDUP ke Mode Live: mematikan
+            // lalu meminta mic lagi (constraint berbeda) ditolak WebView
+            // Android sebagai "dipakai aplikasi lain" (2026-12-16).
+            if (keepStream && autoStream.getTracks().some(function (t) { return t.readyState === "live"; })) {
+              handedMicStream = autoStream;
+            } else {
+              autoStream.getTracks().forEach(function (t) { t.stop(); });
+            }
             autoStream = null;
           }
         }
@@ -3636,11 +3668,22 @@
           if (chip) chip.classList.toggle("show", Boolean(show));
         }
         function requestLiveMicStream() {
-          // Baseline awal (99b944d, 2026-12-14) persis: echo
-          // cancellation + noise suppression eksplisit, mono.
-          // EC inilah yang menahan gema suara Nadia dari speaker
-          // dekat mic HP supaya tidak jadi giliran terus.
-          return acquireMic({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } },
+          // Mic yang sama persis dengan jalur yang terbukti hidup
+          // (Otomatis): stream diserahkan tanpa dimatikan; kalau tidak
+          // ada, constraint IDENTIK { audio: true }. Dulu Live meminta
+          // { echoCancellation, noiseSuppression, channelCount: 1 }
+          // sesudah stream Otomatis dimatikan — WebView Android menolak
+          // permintaan kedua itu (NotReadable, "dipakai aplikasi lain")
+          // sehingga mic realtime mati begitu Mode Live menyala,
+          // padahal Live mati mic hidup (Chandra, 2026-12-16).
+          if (handedMicStream) {
+            var hs = handedMicStream; handedMicStream = null;
+            if (hs.getTracks().some(function (t) { return t.readyState === "live"; })) {
+              return Promise.resolve(hs);
+            }
+            hs.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          }
+          return acquireMic({ audio: true },
             function () { return liveMode; });
         }
         function handleLiveMicError(err) {
@@ -3650,10 +3693,10 @@
             msg = "Mic belum diizinkan — ketuk tombol merah \u201cKetuk untuk izinkan mic\u201d di bawah, lalu pilih Izinkan. Kalau tetap ditolak: ketuk ikon gembok/info di alamat browser \u2192 Izin \u2192 Mikrofon \u2192 Izinkan, lalu ketuk tombol itu lagi.";
             showMicPermitChip(true);
           } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-            msg = "Mic tidak ditemukan — cek mic asli HP tidak tertutup/dipakai aplikasi lain, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
+            msg = "Mic tidak ditemukan (" + name + ") — cek mic asli HP tidak tertutup/dipakai aplikasi lain, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
             showMicPermitChip(true);
           } else if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
-            msg = "Mic sedang dipakai aplikasi lain atau belum siap — tutup aplikasi yang memakai mic, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
+            msg = "Mic sedang dipakai aplikasi lain atau belum siap (" + name + ") — tutup aplikasi yang memakai mic, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
             showMicPermitChip(true);
           } else {
             msg = "Mic belum bisa dibuka (" + (name || "galat") + ") — ketuk tombol merah di bawah untuk mencoba lagi.";
@@ -3744,12 +3787,12 @@
               }
               var name = (err && err.name) || "";
               if ((name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") &&
-                  liveMode && req.attempt < 4) {
+                  liveMode && req.attempt < 6) {
                 setStatus("Mode Live — menyiapkan mic\u2026", true);
                 setTimeout(function () {
                   if (!req.cancelled && liveMode && liveMicRequest === req) attemptLiveMic(req);
                   else if (liveMicRequest === req) liveMicRequest = null;
-                }, 600 * req.attempt);
+                }, Math.min(600 * req.attempt, 2000));
                 return;
               }
               if (liveMicRequest === req) liveMicRequest = null;
@@ -3764,12 +3807,19 @@
             });
         }
 
-        function stopLiveCapture() {
+        function stopLiveCapture(keepStream) {
           if (liveMicRequest) { liveMicRequest.cancelled = true; liveMicRequest = null; }
           if (liveWorkletNode) { try { liveWorkletNode.disconnect(); liveWorkletNode.port.onmessage = null; } catch (e) {} liveWorkletNode = null; }
           if (liveProcNode) { try { liveProcNode.disconnect(); liveProcNode.onaudioprocess = null; } catch (e) {} liveProcNode = null; }
           if (liveCtx) { try { liveCtx.close(); } catch (e) {} liveCtx = null; }
-          if (liveStream) { liveStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); liveStream = null; }
+          if (liveStream) {
+            if (keepStream && liveStream.getTracks().some(function (t) { return t.readyState === "live"; })) {
+              handedMicStream = liveStream;
+            } else {
+              liveStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            }
+            liveStream = null;
+          }
           liveCapBuf = []; liveCapLen = 0;
         }
 
@@ -3921,7 +3971,7 @@
             if (!connected) { addSystem("Belum terhubung — Mode Live akan menyala setelah tersambung.", false); return; }
             // Satu mic: matikan pendengar lain (wake-word + VAD + rekam manual).
             stopWakeListening();
-            stopAutoMic();
+            stopAutoMic(true); // stream hidup diserahkan ke Live, tidak dimatikan
             if (recording) stopRecording(false);
             if (memoRecording) stopVoiceMemoRecording();
             flushLivePlayback();
@@ -3958,7 +4008,7 @@
             liveActive = false;
             liveRecovering = false;
             clearLiveReconnectStatus();
-            stopLiveCapture();
+            stopLiveCapture(!noRestore && !wakeMode && autoMode);
             flushLivePlayback();
             stopLiveWatchdog();
             if (wasActive && ws && ws.readyState === WebSocket.OPEN) {

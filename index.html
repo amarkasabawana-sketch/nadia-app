@@ -436,6 +436,12 @@
       }
       .volume-row input[type="range"] { flex: 1 1 auto; min-width: 0; height: 36px; accent-color: var(--accent-deep); }
       #volumeLabel { flex: 0 0 52px; text-align: right; font-size: 14px; font-weight: 700; }
+      .output-row { display:flex; align-items:center; gap:8px; padding:0 2px 10px; font-size:14px; }
+      .output-row[hidden] { display:none; }
+      .output-row label { flex:0 0 auto; font-weight:700; }
+      .output-row select { flex:1 1 auto; min-width:0; height:38px; border-radius:10px; border:1px solid var(--line); background:var(--surface-2); color:inherit; font-size:14px; padding:0 8px; }
+      .output-hint { margin:-4px 2px 10px; font-size:12px; line-height:1.4; opacity:.75; }
+      .output-hint[hidden] { display:none; }
       .switch {
         flex: 0 0 auto;
         width: 56px; height: 32px;
@@ -592,6 +598,11 @@
         <span aria-hidden="true">🔊</span>
         <span id="volumeLabel">100%</span>
       </div>
+      <div class="output-row" id="audioOutputRow" hidden>
+        <label for="audioOutputSelect">🔊 Suara keluar:</label>
+        <select id="audioOutputSelect" aria-label="Pilih speaker suara Nadia"></select>
+      </div>
+      <p class="output-hint" id="audioOutputHint" hidden></p>
       <div class="mic-row">
         <button id="micBtn" type="button" disabled aria-label="Mulai bicara">
           <svg id="micIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -869,6 +880,130 @@
         });
         applyVolume();
 
+        /* ---------- Suara keluar (speaker Bluetooth) ----------
+           Chandra memakai mic wireless sendiri + sound Bluetooth terpisah:
+           suara Nadia harus keluar di sound Bluetooth, bukan speaker HP.
+           Pemilih ini mengarahkan pemutar TTS biasa (<audio>) dan suara
+           Mode Live (AudioContext) lewat setSinkId bila browser HP
+           mendukungnya, mengutamakan perangkat berlabel Bluetooth, dan
+           mengikuti sambung/putus Bluetooth (devicechange). Pilihan
+           pengguna tersimpan; mic TIDAK disentuh sama sekali.
+           Batas platform: musik YouTube (iframe) dan suara lokal HP
+           (speechSynthesis) tidak bisa diarahkan dari halaman web —
+           keduanya mengikuti suara media sistem HP. */
+        var audioOutputRow = document.getElementById("audioOutputRow");
+        var audioOutputSelect = document.getElementById("audioOutputSelect");
+        var audioOutputHint = document.getElementById("audioOutputHint");
+        var nadiaAudioOutputId = "";
+        try { nadiaAudioOutputId = localStorage.getItem("nadiaAudioOutputId") || ""; } catch (e) {}
+        var audioOutputDevices = [];
+        function audioOutputRoutingSupported() {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          return Boolean(typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices &&
+            ((player && typeof player.setSinkId === "function") ||
+             (AC && AC.prototype && typeof AC.prototype.setSinkId === "function")));
+        }
+        function isBluetoothOutputLabel(label) {
+          return /bluetooth|headset|headphone|earbuds?|airpods|buds|soundbar|speaker\s*(bluetooth|eksternal|external)|jbl|sony|bose|marshall|harman|anker|soundcore|edifier|baseus|robot|jete|lenovo|thinkplus|tws/i.test(label || "");
+        }
+        function preferredAudioOutputId() {
+          var i, d;
+          for (i = 0; i < audioOutputDevices.length; i++) {
+            if (nadiaAudioOutputId && audioOutputDevices[i].deviceId === nadiaAudioOutputId) return nadiaAudioOutputId;
+          }
+          for (i = 0; i < audioOutputDevices.length; i++) {
+            d = audioOutputDevices[i];
+            if (d.deviceId && d.deviceId !== "default" && isBluetoothOutputLabel(d.label)) return d.deviceId;
+          }
+          for (i = 0; i < audioOutputDevices.length; i++) {
+            if (audioOutputDevices[i].deviceId === "default") return "default";
+          }
+          return audioOutputDevices.length ? (audioOutputDevices[0].deviceId || "") : "";
+        }
+        function applyAudioOutput() {
+          var id = preferredAudioOutputId();
+          if (audioOutputSelect && id) audioOutputSelect.value = id;
+          var jobs = [];
+          try {
+            if (player && typeof player.setSinkId === "function") jobs.push(Promise.resolve(player.setSinkId(id || "")));
+          } catch (e) {}
+          try {
+            if (typeof livePlaybackCtx !== "undefined" && livePlaybackCtx && typeof livePlaybackCtx.setSinkId === "function") {
+              jobs.push(Promise.resolve(livePlaybackCtx.setSinkId(id || "")));
+            }
+          } catch (e) {}
+          return Promise.all(jobs.map(function (j) { return j.catch(function () { return null; }); }));
+        }
+        function refreshAudioOutputs() {
+          if (typeof navigator === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+            if (audioOutputRow) audioOutputRow.hidden = true;
+            if (audioOutputHint) {
+              audioOutputHint.hidden = false;
+              audioOutputHint.textContent = "🔊 Suara keluar mengikuti keluaran media HP. Kalau masih di speaker HP: buka panel volume HP, pilih sound Bluetooth sebagai keluaran media, dan di pengaturan Bluetooth aktifkan 'Audio media' untuk sound itu (mic wireless tetap untuk perintah).";
+            }
+            return Promise.resolve([]);
+          }
+          return navigator.mediaDevices.enumerateDevices().then(function (list) {
+            var seen = {};
+            audioOutputDevices = (list || []).filter(function (d) {
+              if (!d || d.kind !== "audiooutput" || !d.deviceId || seen[d.deviceId]) return false;
+              seen[d.deviceId] = true;
+              return true;
+            });
+            var real = audioOutputDevices.filter(function (d) { return d.deviceId !== "default"; });
+            var canPick = audioOutputRoutingSupported() && real.length > 0;
+            if (audioOutputRow) audioOutputRow.hidden = !canPick;
+            if (canPick && audioOutputSelect) {
+              audioOutputSelect.innerHTML = "";
+              audioOutputDevices.forEach(function (d, idx) {
+                var opt = document.createElement("option");
+                opt.value = d.deviceId;
+                opt.textContent = d.label || (d.deviceId === "default" ? "Otomatis (sistem HP)" : "Speaker " + (idx + 1));
+                audioOutputSelect.appendChild(opt);
+              });
+              audioOutputSelect.value = preferredAudioOutputId();
+            }
+            if (audioOutputHint) {
+              if (canPick) {
+                audioOutputHint.hidden = false;
+                audioOutputHint.textContent = "Musik YouTube mengikuti keluaran media HP. Kalau musik masih di speaker HP: buka panel volume HP, pilih sound Bluetooth sebagai keluaran media, dan di pengaturan Bluetooth aktifkan 'Audio media' untuk sound itu (mic wireless tetap untuk perintah).";
+              } else {
+                audioOutputHint.hidden = false;
+                audioOutputHint.textContent = "🔊 Suara keluar mengikuti keluaran media HP. Kalau masih di speaker HP: buka panel volume HP, pilih sound Bluetooth sebagai keluaran media, dan di pengaturan Bluetooth aktifkan 'Audio media' untuk sound itu (mic wireless tetap untuk perintah).";
+              }
+            }
+            return applyAudioOutput().then(function () { return audioOutputDevices; });
+          }).catch(function () { return []; });
+        }
+        if (audioOutputSelect && typeof audioOutputSelect.addEventListener === "function") audioOutputSelect.addEventListener("change", function () {
+          nadiaAudioOutputId = audioOutputSelect.value || "";
+          try { localStorage.setItem("nadiaAudioOutputId", nadiaAudioOutputId); } catch (e) {}
+          applyAudioOutput();
+        });
+        if (typeof navigator !== "undefined" && navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
+          navigator.mediaDevices.addEventListener("devicechange", function () { refreshAudioOutputs(); });
+        }
+        refreshAudioOutputs();
+        function claimMediaSession(title) {
+          try {
+            if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+              if (typeof MediaMetadata !== "undefined") {
+                navigator.mediaSession.metadata = new MediaMetadata({ title: title || "Nadia", artist: "Nadia" });
+              }
+              navigator.mediaSession.playbackState = "playing";
+              var acts = { play: "resume", pause: "pause", nexttrack: "next", stop: "stop" };
+              Object.keys(acts).forEach(function (k) {
+                try {
+                  navigator.mediaSession.setActionHandler(k, function () {
+                    if (typeof controlDirectMusic === "function") controlDirectMusic(acts[k]);
+                  });
+                } catch (e) {}
+              });
+            }
+          } catch (e) {}
+        }
+        /* ---------- akhir suara keluar ---------- */
+
         muteBtn.addEventListener("click", function () {
           muted = !muted;
           muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
@@ -1038,9 +1173,30 @@
             var msg;
             try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (!msg || !msg.type) return;
+            // Tanda sesi Live hidup untuk watchdog: bukan hanya respons
+            // model. live_alive (transkrip masuk/lirik/giliran [DIAM]/
+            // tool call dari server), state, transkrip, dan pesan aksi
+            // musik/volume semuanya membuktikan sesi jalan walau Nadia
+            // diam — dulu diamnya model saat musik membuat watchdog
+            // me-restart sesi berulang-ulang dan perintah Chandra hilang.
+            if (msg.type === "live_alive" || msg.type === "state" ||
+                msg.type === "transcript" || msg.type === "token" ||
+                msg.type === "reply" || msg.type === "live_audio" ||
+                msg.type === "live_interrupt" || msg.type === "live_ready" ||
+                msg.type === "play_music" || msg.type === "music_control" ||
+                msg.type === "set_volume") {
+              lastLiveRecv = Date.now();
+            }
+            if (msg.type === "token" || msg.type === "reply" || msg.type === "live_audio") {
+              liveAutoRestarts = 0; // model benar-benar merespons: anggaran restart pulih
+            }
             switch (msg.type) {
               case "pong":
                 lastPongAt = Date.now();
+                break;
+              case "live_alive":
+                // Sinyal hidup sesi Live dari server (sudah dicatat di
+                // atas untuk watchdog); tidak ada tampilan apa pun.
                 break;
               case "ready":
                 connected = true;
@@ -1265,7 +1421,9 @@
                 clearLiveReconnectStatus();
                 lastLiveRecv = Date.now();
                 liveSessionSince = Date.now();
-                liveAutoRestarts = 0; // sesi sehat lagi — anggaran restart direset
+                // Anggaran restart watchdog TIDAK direset di sini: sesi
+                // baru yang langsung diam lagi harus tetap kena backoff
+                // anti-loop; reset hanya saat model benar-benar merespons.
                 setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
                 refreshControls();
                 break;
@@ -2410,7 +2568,10 @@
           if (!musicSpeechDucked) {
             // Garis dasar = level musik di mic (bergerak pelan).
             musicBaseRms = musicBaseRms ? musicBaseRms + (level - musicBaseRms) * 0.03 : level;
-            var loud = level > Math.max(0.045, musicBaseRms * 1.8);
+            // Ambang relatif ke garis dasar: mic wireless Chandra dekat
+            // mulut, musik hampir tidak masuk mic (garis dasar rendah)
+            // dan suaranya jelas walau RMS-nya di bawah ambang lama.
+            var loud = level > Math.max(0.02, musicBaseRms * 1.6) && level > musicBaseRms + 0.012;
             if (loud) {
               if (!musicLoudSince) musicLoudSince = now;
               if (now - musicLoudSince >= 120) { musicLoudSince = 0; duckMusicForSpeech(); }
@@ -2456,6 +2617,7 @@
           var v = ytQueue[ytIndex];
           var title = document.getElementById("musicTitle");
           if (title) title.textContent = "🎵 " + (v.title || "Musik dari YouTube");
+          if (typeof claimMediaSession === "function") claimMediaSession(v.title || "Musik dari YouTube");
           showBigPlay(false);
           if (ytPlayer && ytReady) {
             try { ytPlayer.setVolume(musicSpeechDucked ? Math.min(15, Math.round(nadiaVolume * 100)) : Math.min(100, Math.round(nadiaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
@@ -2486,7 +2648,7 @@
                 events: {
                   onReady: function (e) { ytReady = true; try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
-                    if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); }
+                    if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); if (typeof claimMediaSession === "function") claimMediaSession((ytQueue[ytIndex] || {}).title || "Musik dari YouTube"); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
                   },
                   onError: function () {
@@ -3346,6 +3508,7 @@
         var liveSessionSince = 0;
         var liveAutoRestarts = 0;
         var liveWatchdogTimer = null;
+        var lastLiveWatchdogRestart = 0; // restart watchdog terakhir (anti-loop)
         try {
           if (localStorage.getItem("nadiaLiveMode") === "0") liveMode = false;
         } catch (e) { /* localStorage tidak tersedia */ }
@@ -3503,6 +3666,7 @@
             var liveComp = livePlaybackCtx.createDynamicsCompressor();
             liveGainNode.connect(liveComp);
             liveComp.connect(livePlaybackCtx.destination);
+            if (typeof applyAudioOutput === "function") applyAudioOutput();
             if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
@@ -3704,23 +3868,35 @@
           }, 5000);
         }
 
-        // Watchdog: sesi Live kadang diam total (tidak ada respons model
-        // padahal pengguna sudah bicara) tanpa pesan apa pun. Setiap 5
-        // detik, periksa: pengguna sudah selesai bicara ≥20 detik DAN
-        // model tidak memberi respons apa pun ≥20 detik -> sesi dianggap
-        // macet, kirim live_restart (server membuka sesi baru tanpa
-        // mematikan saklar). Diulang terus selama saklar nyala — tidak
-        // ada menyerah, tidak ada toggling.
+        // Watchdog: sesi Live kadang diam total (tidak ada tanda hidup
+        // apa pun padahal pengguna sudah bicara) tanpa pesan apa pun.
+        // Tanda hidup BUKAN hanya respons model: live_alive dari server
+        // (transkrip masuk termasuk lirik, giliran [DIAM], tool call),
+        // state, dan pesan aksi semuanya memperbarui lastLiveRecv.
+        // Kasus 2026-12-16: saat musik jalan model diam ([DIAM] untuk
+        // lirik), watchdog lama (20 dtk) me-restart sesi tiap ~85 dtk
+        // dan perintah Chandra jatuh ke celah restart — Nadia tidak
+        // pernah menjawab. Sekarang: hening yang dituntut jauh lebih
+        // lama (45 dtk; 120 dtk selagi musik berputar, karena diamnya
+        // model di tengah lagu itu normal), dan restart watchdog
+        // dibatasi backoff (jeda minimum 90 dtk, berlipat sampai
+        // 5 menit) supaya tidak pernah jadi loop. Restart hanya untuk
+        // sesi yang benar-benar mati: pengguna sudah bicara, lalu tidak
+        // ada tanda hidup server apa pun selama ambang itu. Saklar
+        // tidak pernah dimatikan, tidak ada toggling.
         function liveWatchdogTick() {
           if (!liveMode || !liveActive) return;
           var now = Date.now();
           if (!lastLiveMicSpeech) return; // belum pernah bicara di sesi ini
-          if (now - lastLiveMicSpeech < 20000) return; // pengguna masih / baru bicara
+          var musicOn = (typeof musicIsPlaying === "function") && musicIsPlaying();
+          var silenceNeeded = musicOn ? 120000 : 45000;
+          if (now - lastLiveMicSpeech < silenceNeeded) return; // pengguna masih / baru bicara
           var sinceRecv = lastLiveRecv ? (now - lastLiveRecv) : (now - liveSessionSince);
-          if (sinceRecv < 20000) return; // model baru saja merespons
+          if (sinceRecv < silenceNeeded) return; // sesi baru saja menunjukkan tanda hidup
+          var minGap = Math.min(300000, 90000 * Math.pow(2, Math.min(liveAutoRestarts, 2)));
+          if (lastLiveWatchdogRestart && now - lastLiveWatchdogRestart < minGap) return; // anti-loop
           lastLiveMicSpeech = 0; // lepas pengaman sampai ada ucapan baru
-          // Tidak pernah menyerah dan tidak mematikan saklar: restart
-          // sesi lagi; server juga memulihkan sendiri dengan backoff.
+          lastLiveWatchdogRestart = now;
           liveAutoRestarts++;
           liveSessionSince = now;
           liveRecovering = true;

@@ -240,11 +240,30 @@
         border-radius: var(--radius);
       }
       .camera-panel.show { display: block; }
-      .camera-panel video {
-        width: 100%;
-        display: block;
+      .camera-preview {
+        position: relative;
         border-radius: 12px;
         background: #000;
+        overflow: hidden;
+      }
+      /* Video tetap dirender di belakang canvas (sumber frame Nadia);
+         yang dilihat pengguna adalah canvas di depannya. */
+      .camera-panel video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #000;
+      }
+      .camera-panel canvas {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: auto;
+        display: block;
+        background: #000;
+        object-fit: contain;
       }
       .camera-count {
         text-align: center;
@@ -533,7 +552,7 @@
       .music-panel, .ns-panel { margin: 6px 12px 0; padding: 8px; }
       #ytPlayerWrap { max-height: 170px; }
       .camera-panel { margin: 0 12px 6px; padding: 8px; }
-      .camera-panel video { max-height: 220px; object-fit: contain; }
+      .camera-panel canvas { max-height: 220px; }
     </style>
   </head>
   <body>
@@ -574,7 +593,10 @@
     </main>
 
     <div class="camera-panel" id="cameraPanel" aria-hidden="true">
-      <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="camera-preview">
+        <video id="cameraVideo" autoplay playsinline muted></video>
+        <canvas id="cameraCanvas" width="640" height="360"></canvas>
+      </div>
       <div class="camera-count" id="cameraCount" aria-live="polite"></div>
       <div class="camera-btns">
         <button type="button" id="cameraSnapBtn">📷 FOTO</button>
@@ -712,6 +734,7 @@
         var livePlayer = document.getElementById("livePlayer");
         var cameraPanel = document.getElementById("cameraPanel");
         var cameraVideo = document.getElementById("cameraVideo");
+        var cameraCanvas = document.getElementById("cameraCanvas");
         var cameraCount = document.getElementById("cameraCount");
         var cameraSnapBtn = document.getElementById("cameraSnapBtn");
         var cameraRecBtn = document.getElementById("cameraRecBtn");
@@ -2778,6 +2801,48 @@
           cameraRecBtn.textContent = cameraRecording ? "■ BERHENTI" : "● REKAM";
           cameraRecBtn.style.background = cameraRecording ? "#dc2626" : "";
         }
+        // Pratinjau canvas: di WebView APK elemen <video> tetap hitam
+        // walau play() dipanggil dan frame ke Nadia jalan. Canvas pasti
+        // dirender WebView, jadi frame video digambar ke canvas yang
+        // terlihat (~15 fps, maks lebar 640) selama kamera terbuka.
+        // Video tetap di belakang canvas sebagai sumber frame/foto.
+        var cameraCanvasRaf = null;
+        var cameraCanvasCtx = null;
+        var cameraCanvasLastDraw = 0;
+        function stopCameraCanvasPreview() {
+          if (cameraCanvasRaf !== null) {
+            try { cancelAnimationFrame(cameraCanvasRaf); } catch (e) {}
+            cameraCanvasRaf = null;
+          }
+        }
+        function startCameraCanvasPreview() {
+          if (cameraCanvasRaf !== null) return;
+          if (!cameraCanvas || !cameraVideo) return;
+          if (typeof requestAnimationFrame !== "function") return;
+          try {
+            if (!cameraCanvasCtx) cameraCanvasCtx = cameraCanvas.getContext("2d");
+          } catch (e) { cameraCanvasCtx = null; }
+          if (!cameraCanvasCtx) return;
+          var draw = function (now) {
+            cameraCanvasRaf = null;
+            if (!cameraVideo || !cameraVideo.srcObject) return;
+            if (!now || now - cameraCanvasLastDraw >= 66) {
+              cameraCanvasLastDraw = now || 0;
+              var vw = cameraVideo.videoWidth, vh = cameraVideo.videoHeight;
+              if (vw && vh) {
+                var w = Math.min(vw, 640);
+                var h = Math.max(1, Math.round(vh * w / vw));
+                if (cameraCanvas.width !== w || cameraCanvas.height !== h) {
+                  cameraCanvas.width = w;
+                  cameraCanvas.height = h;
+                }
+                try { cameraCanvasCtx.drawImage(cameraVideo, 0, 0, w, h); } catch (e) {}
+              }
+            }
+            cameraCanvasRaf = requestAnimationFrame(draw);
+          };
+          cameraCanvasRaf = requestAnimationFrame(draw);
+        }
         // Tampilkan pratinjau kamera. Atribut autoplay saja tidak cukup di
         // WebView APK: stream dipasang async sesudah panel tampil, video
         // tetap pause -> layar hitam walau frame ke Nadia jalan (canvas
@@ -2807,8 +2872,10 @@
           tryPlay();
           if (typeof window !== "undefined" && window.requestAnimationFrame) window.requestAnimationFrame(tryPlay);
           setTimeout(tryPlay, 300);
+          startCameraCanvasPreview();
         }
         function stopCameraStream() {
+          stopCameraCanvasPreview();
           if (cameraCountTimer) { clearInterval(cameraCountTimer); cameraCountTimer = null; }
           if (cameraWaitTimer) { clearInterval(cameraWaitTimer); cameraWaitTimer = null; }
           if (cameraRecorder) { try { if (cameraRecorder.state !== "inactive") cameraRecorder.stop(); } catch (e) {} cameraRecorder = null; }
@@ -2827,6 +2894,7 @@
           if (cameraCount) cameraCount.textContent = "";
         }
         function closeCamera() {
+          stopCameraCanvasPreview();
           // Menutup panel menghentikan mode lihat + pengiriman frame dan
           // SELALU memberi tahu server (live_off), supaya frame pratinjau
           // terakhir juga dibersihkan dan tidak dipakai sebagai gambar basi.

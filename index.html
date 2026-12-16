@@ -140,6 +140,12 @@
       }
       .icon-btn svg { width: 22px; height: 22px; }
       .icon-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-deep); }
+      /* Tombol Bluetooth kecil (Chandra 2026-12-16: pilihan speaker
+         Bluetooth jangan dihapus): biru = suara Nadia ke speaker
+         Bluetooth, redup = speaker HP. Tanpa tulisan/pemilih besar. */
+      .bt-btn { width: 36px; height: 36px; color: var(--text-faint); }
+      .bt-btn svg { width: 18px; height: 18px; }
+      .bt-btn[aria-pressed="true"] { color: #7dd3fc; border-color: #0284c7; background: rgba(56,189,248,.14); }
 
       /* ---------- Offline banner ---------- */
       .banner {
@@ -502,6 +508,7 @@
       .who p { font-size: 11px; -webkit-line-clamp: 1; }
       .conn { min-height: 30px; padding: 4px 10px; font-size: 11px; }
       .icon-btn { width: 38px; height: 38px; }
+      .bt-btn { width: 34px; height: 34px; }
       main { padding: 10px 12px 6px; gap: 8px; }
       .nadia-hero { width: 72px; height: 72px; margin: 4px auto 8px; }
       .statusbar { padding: 2px 12px 0; }
@@ -544,6 +551,11 @@
       <div class="conn off" id="connPill" role="status">
         <span class="dot"></span><span id="connText">Memeriksa…</span>
       </div>
+      <button class="icon-btn bt-btn" id="btBtn" type="button" aria-pressed="true" aria-label="Suara Nadia ke speaker Bluetooth" title="Speaker Bluetooth: nyala">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+        </svg>
+      </button>
       <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Bisu / nyalakan suara Nadia" title="Suara Nadia: nyala">
         <svg id="soundOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
@@ -703,6 +715,7 @@
         var textInput = document.getElementById("textInput");
         var sendBtn = document.getElementById("sendBtn");
         var muteBtn = document.getElementById("muteBtn");
+        var btBtn = document.getElementById("btBtn");
         var soundOnIcon = document.getElementById("soundOnIcon");
         var soundOffIcon = document.getElementById("soundOffIcon");
         var player = document.getElementById("player");
@@ -1149,6 +1162,8 @@
                 awake = !wakeMode;
                 applyState("IDLE");
                 refreshControls();
+                // Konsep Chandra: dia bicara, Nadia langsung respon —
+                // tanpa harus memanggil "Nadia" dulu.
                 if (liveMode) setLiveMode(true);
                 else if (wakeMode) startWakeListening();
                 else startAutoMic();
@@ -3227,7 +3242,8 @@
           if (!wakeMode || awake) return;
           awake = true;
           stopWakeListening();
-          if (autoMode && connected) startAutoMic();
+          if (liveMode && connected) setLiveMode(true);
+          else if (autoMode && connected) startAutoMic();
           updateAutoStatus();
           refreshControls();
         }
@@ -3242,7 +3258,10 @@
         }
 
         function goStandby() {
-          if (liveMode) setLiveMode(false, true);
+          // Kembali siaga TANPA mematikan saklar Mode Live: sesi/mic
+          // Live berhenti, saklar tetap nyala, panggilan "Nadia"
+          // berikutnya menyalakan Live lagi sendiri.
+          if (liveMode) stopLiveSessionOnly();
           if (!wakeMode) { awake = true; updateAutoStatus(); return; }
           awake = false;
           stopAutoMic();
@@ -3352,7 +3371,8 @@
           } else {
             awake = true;
             stopWakeListening();
-            if (connected) startAutoMic();
+            if (liveMode && connected) setLiveMode(true);
+            else if (connected) startAutoMic();
             updateAutoStatus();
           }
           refreshControls();
@@ -3675,10 +3695,86 @@
             liveGainNode = livePlaybackCtx.createGain();
             liveGainNode.gain.value = nadiaVolume;
             liveGainNode.connect(livePlaybackCtx.destination);
+            routeToBluetoothSpeaker(livePlaybackCtx);
             if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
         }
+        // Speaker Bluetooth (Chandra 2026-12-16: "jangan dihapus
+        // dong"): tombol Bluetooth kecil di header, sebelah
+        // Terhubung. Ketuk = suara Nadia ke speaker Bluetooth,
+        // ketuk lagi = kembali speaker HP; pilihan + perangkat
+        // diingat. Otomatis dipilih saat aplikasi dibuka / konteks
+        // putar dibuat bila Bluetooth tersedia. Ringan: enumerate
+        // hanya saat dibuka/diketuk, TANPA pantauan devicechange.
+        // Bila browser tidak membuka daftar keluaran, suara
+        // mengikuti keluaran media HP seperti semula.
+        var btOn = true;
+        var btDeviceId = "";
+        try {
+          btOn = localStorage.getItem("nadiaBtSpeaker") !== "0";
+          btDeviceId = localStorage.getItem("nadiaBtDeviceId") || "";
+        } catch (e) {}
+        var btRouteTried = false;
+        function paintBtBtn() {
+          if (!btBtn) return;
+          btBtn.setAttribute("aria-pressed", btOn ? "true" : "false");
+          btBtn.title = btOn ? "Speaker Bluetooth: nyala" : "Speaker Bluetooth: mati (speaker HP)";
+          btBtn.setAttribute("aria-label", btOn ? "Suara Nadia ke speaker Bluetooth" : "Suara Nadia di speaker HP");
+        }
+        function setSinkSafe(target, id) {
+          if (!target || typeof target.setSinkId !== "function") return;
+          try { var pr = target.setSinkId(id); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+        }
+        function applyBtSink(id) {
+          setSinkSafe(livePlaybackCtx, id);
+          setSinkSafe(player, id);
+        }
+        function findBtOutput(devs) {
+          var outs = (devs || []).filter(function (d) { return d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default"; });
+          if (btDeviceId) {
+            var remembered = outs.filter(function (d) { return d.deviceId === btDeviceId; })[0];
+            if (remembered) return remembered;
+          }
+          var bt = outs.filter(function (d) { return /bluetooth/i.test(d.label || ""); })[0]
+            || outs.filter(function (d) { return /jbl|sound|headset|earbuds|tws/i.test(d.label || ""); })[0];
+          if (bt) return bt;
+          // Label terbaca tapi tidak ada yang Bluetooth: jujur tidak
+          // ketemu (jangan asal pilih speaker HP lalu mengaku BT).
+          // Label kosong semua (izin mic belum ada): coba keluaran
+          // non-default pertama seperti semula.
+          var anyLabel = outs.some(function (d) { return !!(d.label || "").trim(); });
+          return anyLabel ? null : (outs[0] || null);
+        }
+        function routeToBluetoothSpeaker(ctx) {
+          btRouteTried = true;
+          paintBtBtn();
+          if (!btOn) { applyBtSink(""); return Promise.resolve(false); }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve(false);
+          return navigator.mediaDevices.enumerateDevices().then(function (devs) {
+            var bt = findBtOutput(devs);
+            if (!bt) return false;
+            btDeviceId = bt.deviceId;
+            try { localStorage.setItem("nadiaBtDeviceId", btDeviceId); } catch (e) {}
+            applyBtSink(btDeviceId);
+            return true;
+          }).catch(function () { return false; });
+        }
+        function btStatus(text, isError) {
+          setStatus(text, isError);
+          setTimeout(function () { if (statusText.textContent === text) setStatus("", false); }, 3000);
+        }
+        if (btBtn) btBtn.addEventListener("click", function () {
+          btOn = !btOn;
+          try { localStorage.setItem("nadiaBtSpeaker", btOn ? "1" : "0"); } catch (e) {}
+          paintBtBtn();
+          if (!btOn) { applyBtSink(""); btStatus("Suara Nadia di speaker HP", false); return; }
+          routeToBluetoothSpeaker(livePlaybackCtx).then(function (ok) {
+            btStatus(ok ? "Suara Nadia di speaker Bluetooth" : "Speaker Bluetooth belum terbaca — sambungkan dulu di HP", !ok);
+          });
+        });
+        paintBtBtn();
+        routeToBluetoothSpeaker(null); // pilih otomatis saat dibuka (pemutar biasa); konteks Live diarahkan saat dibuat
         function enqueueLiveAudio(b64) {
           if (typeof duckMusicForNadia === "function") duckMusicForNadia();
           if (muted) return;
@@ -3700,7 +3796,7 @@
           // main thread yang sibuk tidak membuat celah kemresek.
           // Semua chunk antrean digabung jadi SATU buffer: batas
           // antar-chunk tidak lagi jadi klik/kemresek.
-          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.18;
+          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.35;
           if (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.6) {
             var total = 0;
             for (var qi = 0; qi < livePlayQueue.length; qi++) total += livePlayQueue[qi].length;
@@ -3727,6 +3823,20 @@
           srcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });
         }
 
+        // Berhenti sesi/mic Live saja; saklar + pilihan tersimpan tetap
+        // nyala (siaga panggil-nama). Beda dengan setLiveMode(false)
+        // yang mematikan saklar.
+        function stopLiveSessionOnly() {
+          liveActive = false;
+          liveRecovering = false;
+          clearLiveReconnectStatus();
+          stopLiveCapture();
+          flushLivePlayback();
+          stopLiveWatchdog();
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: "live_stop" })); } catch (e) {}
+          }
+        }
         function restoreListening() {
           if (!connected) return;
           if (wakeMode) {

@@ -793,6 +793,9 @@
           audioPlaying = false;
           lastAudioEndAt = Date.now();
           playNextAudio();
+          if (!audioPlaying && audioQueue.length === 0 && typeof unduckMusic === "function") {
+            setTimeout(function () { if (!audioPlaying && audioQueue.length === 0) unduckMusic(); }, 800);
+          }
         });
         player.addEventListener("error", function () {
           audioPlaying = false;
@@ -836,12 +839,33 @@
               else liveGainNode.gain.value = nadiaVolume;
             }
           } catch (e) {}
-          try { if (typeof ytPlayer !== "undefined" && ytPlayer && ytReady) ytPlayer.setVolume(Math.min(100, pct)); } catch (e) {}
+          try { if (typeof ytPlayer !== "undefined" && ytPlayer && ytReady) ytPlayer.setVolume(typeof musicSpeechDucked !== "undefined" && musicSpeechDucked ? Math.min(15, pct) : Math.min(100, pct)); } catch (e) {}
+        }
+        // Lapor persen volume ke server (saat tersambung + tiap berubah)
+        // supaya perintah suara "kecilkan/besarkan volume" dan konfirmasi
+        // persennya persis.
+        function reportVolumeState() {
+          try {
+            if (typeof ws !== "undefined" && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "volume_state", percent: Math.round(nadiaVolume * 100) }));
+            }
+          } catch (e) {}
+        }
+        // Perintah suara volume dari server: slider bergerak, tersimpan,
+        // berlaku seketika untuk semua suara (applyVolume).
+        function setVolumePercent(pct) {
+          var v = parseFloat(pct);
+          if (!isFinite(v)) return;
+          nadiaVolume = Math.min(1.5, Math.max(0, v / 100));
+          try { localStorage.setItem("nadiaVolume", String(nadiaVolume)); } catch (e) {}
+          applyVolume();
+          reportVolumeState();
         }
         if (volumeSlider) volumeSlider.addEventListener("input", function () {
           nadiaVolume = Math.min(1.5, Math.max(0, (parseFloat(volumeSlider.value) || 0) / 100));
           try { localStorage.setItem("nadiaVolume", String(nadiaVolume)); } catch (e) {}
           applyVolume();
+          reportVolumeState();
         });
         applyVolume();
 
@@ -1025,6 +1049,7 @@
                 // harus makin jarang (backoff), reset hanya setelah
                 // sambungan terbukti stabil (lihat onclose).
                 startHeartbeat();
+                reportVolumeState();
                 resendStoredLocation();
                 clearOfflineGrace();
                 banner.classList.remove("show");
@@ -1320,6 +1345,19 @@
                 break;
               case "music_control":
                 controlDirectMusic(msg.action || "");
+                break;
+              case "set_volume":
+                // Perintah suara volume: slider bergerak + tersimpan.
+                // Teks konfirmasi hanya dari jalur regex; di Mode Live
+                // balon persen saja (suara Kore yang mengakui), di jalur
+                // biasa dibacakan juga. Jalur alat tanpa teks: pengakuan
+                // model yang tampil/terdengar.
+                setVolumePercent(msg.percent);
+                if (msg.text) {
+                  addBubble("nadia", "🔊 " + msg.text);
+                  currentNadiaBubble = null;
+                  if (!liveActive) speakLocal(msg.text);
+                }
                 break;
               case "location_ack":
                 onLocationAck(msg);
@@ -2155,6 +2193,7 @@
             sum += v * v;
           }
           var rms = Math.sqrt(sum / data.length);
+          if (typeof noteMicLevel === "function") noteMicLevel(rms);
           var now = Date.now();
           var loud = rms > VAD_THRESHOLD;
 
@@ -2336,6 +2375,55 @@
         /* ---------- Musik langsung dari YouTube (di dalam aplikasi) ---------- */
         var ytPlayer = null, ytReady = false, ytQueue = [], ytIndex = 0, ytApiLoading = false;
         var musicWasPlaying = false, musicDucked = false, musicCheckTimer = null;
+        // Ducking saat Chandra bicara di atas musik (keluhan 2026-12-16:
+        // "waktu musik diputar dan saya perintahkan sesuatu Nadia tidak
+        // mendengar"): mic TIDAK pernah dimatikan saat musik jalan, tapi
+        // musik dari speaker masuk mic dan menutup suara Chandra. Begitu
+        // energi mic naik jelas di atas garis dasar musiknya, volume
+        // musik diturunkan ke maks 15% supaya perintahnya terdengar;
+        // setelah hening ~1,8 dtk volume musik kembali. Garis dasar
+        // adaptif + histeresis supaya tidak naik-turun berosilasi.
+        var musicSpeechDucked = false, musicBaseRms = 0, musicLoudSince = 0;
+        var musicQuietSince = 0, musicDuckedAt = 0, musicLevelAt = 0, musicLevelMax = 0;
+        function musicIsPlaying() {
+          try { return Boolean(ytPlayer && ytReady && ytPlayer.getPlayerState() === 1); } catch (e) { return false; }
+        }
+        function duckMusicForSpeech() {
+          if (!musicIsPlaying() || musicSpeechDucked) return;
+          musicSpeechDucked = true; musicDuckedAt = Date.now(); musicQuietSince = 0;
+          try { ytPlayer.setVolume(Math.min(15, Math.round(nadiaVolume * 100))); } catch (e) {}
+        }
+        function restoreMusicVolume() {
+          if (!musicSpeechDucked) return;
+          musicSpeechDucked = false; musicBaseRms = 0; musicLoudSince = 0; musicQuietSince = 0;
+          try { if (ytPlayer && ytReady) ytPlayer.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); } catch (e) {}
+        }
+        // Dipanggil dari jalur mic Live (sendLivePcm) dan VAD Otomatis
+        // (vadTick) dengan RMS chunk mic. Dievaluasi maks tiap 50 ms
+        // memakai RMS terbesar di jendela itu.
+        function noteMicLevel(rms) {
+          var now = Date.now();
+          if (rms > musicLevelMax) musicLevelMax = rms;
+          if (now - musicLevelAt < 50) return;
+          var level = musicLevelMax; musicLevelMax = 0; musicLevelAt = now;
+          if (!musicIsPlaying()) { if (musicSpeechDucked) restoreMusicVolume(); musicBaseRms = 0; musicLoudSince = 0; return; }
+          if (!musicSpeechDucked) {
+            // Garis dasar = level musik di mic (bergerak pelan).
+            musicBaseRms = musicBaseRms ? musicBaseRms + (level - musicBaseRms) * 0.03 : level;
+            var loud = level > Math.max(0.045, musicBaseRms * 1.8);
+            if (loud) {
+              if (!musicLoudSince) musicLoudSince = now;
+              if (now - musicLoudSince >= 120) { musicLoudSince = 0; duckMusicForSpeech(); }
+            } else musicLoudSince = 0;
+          } else {
+            // Musik sudah pelan: suara di atas 0,03 = Chandra masih bicara.
+            if (level > 0.03) musicQuietSince = 0;
+            else {
+              if (!musicQuietSince) musicQuietSince = now;
+              if (now - musicQuietSince >= 1800 && now - musicDuckedAt >= 1200) restoreMusicVolume();
+            }
+          }
+        }
         function loadYtApi(cb) {
           if (window.YT && window.YT.Player) { cb(); return; }
           if (!ytApiLoading) {
@@ -2370,7 +2458,7 @@
           if (title) title.textContent = "🎵 " + (v.title || "Musik dari YouTube");
           showBigPlay(false);
           if (ytPlayer && ytReady) {
-            try { ytPlayer.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
+            try { ytPlayer.setVolume(musicSpeechDucked ? Math.min(15, Math.round(nadiaVolume * 100)) : Math.min(100, Math.round(nadiaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
             armMusicAutoplayCheck();
           }
         }
@@ -2422,11 +2510,11 @@
             return;
           }
           try {
-            if (action === "pause") ytPlayer.pauseVideo();
+            if (action === "pause") { musicSpeechDucked = false; ytPlayer.pauseVideo(); }
             else if (action === "resume") { ytPlayer.playVideo(); armMusicAutoplayCheck(); }
             else if (action === "next") playYtIndex(ytIndex + 1);
             else if (action === "stop") {
-              ytPlayer.stopVideo(); musicWasPlaying = false;
+              ytPlayer.stopVideo(); musicWasPlaying = false; musicSpeechDucked = false; musicDucked = false;
               var panel = document.getElementById("musicPanel");
               if (panel) { panel.classList.remove("show"); panel.setAttribute("aria-hidden", "true"); }
             }
@@ -3106,6 +3194,7 @@
             if (!ev.results[i].isFinal) allFinal = false;
           }
           if (text.toLowerCase().indexOf("nadia") < 0) return;
+          if (typeof duckMusicForSpeech === "function") duckMusicForSpeech();
           wakePendingText = text;
           if (allFinal) {
             finishWake();
@@ -3309,7 +3398,11 @@
           // sesi yang diam padahal pengguna sudah bicara.
           var sumSq = 0;
           for (var ri = 0; ri < float32.length; ri++) sumSq += float32[ri] * float32[ri];
-          if (float32.length && Math.sqrt(sumSq / float32.length) > 0.015) lastLiveMicSpeech = Date.now();
+          var micRms = float32.length ? Math.sqrt(sumSq / float32.length) : 0;
+          if (micRms > 0.015) lastLiveMicSpeech = Date.now();
+          // Musik jalan: turunkan volume musik begitu Chandra bicara,
+          // mic tetap mengirim ke Live seperti biasa (tidak dijeda).
+          if (typeof noteMicLevel === "function") noteMicLevel(micRms);
           // Kumpulkan ~100 ms dulu supaya tidak membanjiri WS dengan paket 2,6 ms.
           liveCapBuf.push(float32);
           liveCapLen += float32.length;

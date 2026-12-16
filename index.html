@@ -2641,33 +2641,6 @@
           musicDucked = false;
           try { if (ytPlayer && ytReady) ytPlayer.playVideo(); } catch (e) {}
         }
-        // Perintah Chandra di tengah lagu tidak terdengar (2026-12-16
-        // 15:06): musik keras dari speaker menutupi suaranya di mic
-        // asli HP, transkrip jadi lirik. Begitu suara di mic naik
-        // jelas di atas level musik yang biasa masuk mic, volume
-        // musik diturunkan sebentar (bukan dijeda) supaya perintah
-        // terdengar; tenang 2,5 dtk -> volume kembali ke slider.
-        var musicDuckBase = 0, musicDuckHits = 0, musicDuckUntil = 0, musicVolDucked = false;
-        function noteMicForMusicDuck(micRms) {
-          try {
-            if (!musicIsPlaying()) { musicDuckBase = 0; musicDuckHits = 0; return; }
-            var now = Date.now();
-            if (!musicVolDucked) {
-              musicDuckBase = musicDuckBase ? musicDuckBase * 0.92 + micRms * 0.08 : micRms;
-              if (micRms > Math.max(0.035, musicDuckBase * 1.9)) {
-                if (++musicDuckHits >= 2) {
-                  musicVolDucked = true; musicDuckHits = 0; musicDuckUntil = now + 2500;
-                  try { ytPlayer.setVolume(10); } catch (e) {}
-                }
-              } else musicDuckHits = 0;
-            } else if (micRms > 0.03) {
-              musicDuckUntil = now + 2500;
-            } else if (now > musicDuckUntil) {
-              musicVolDucked = false; musicDuckBase = 0;
-              try { ytPlayer.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); } catch (e) {}
-            }
-          } catch (e) {}
-        }
         (function () {
           // musicBigPlay adalah tautan <a> ke video persisnya di YouTube;
           // ketukan pengguna membuka watch?v=ID&autoplay=1 langsung.
@@ -3568,7 +3541,6 @@
           for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; }
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           if (micRms > 0.015) lastLiveMicSpeech = Date.now();
-          if (typeof noteMicForMusicDuck === "function") noteMicForMusicDuck(micRms);
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
           // Kumpulkan ~100 ms seperti semula:

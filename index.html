@@ -766,6 +766,21 @@
         var offlineGraceTimerId = null;
         var retryQuiet = false; // retry diam-diam selama masa tenggang (tanpa spanduk)
         var offlineShown = false; // spanduk offline sudah tampil karena masa tenggang habis
+        // Kegagalan /health BERUNTUN: spanduk "Backend belum aktif" hanya
+        // boleh tampil setelah kegagalan nyata berulang, bukan satu kali
+        // gagal / putus singkat. Satu health sukses atau WS ready
+        // mereset hitungan DAN jam retry (dulu jam retry tidak pernah
+        // direset saat sehat, jadi putus-putus singkat yang selalu pulih
+        // tetap memicu "Backend belum aktif" setelah 120 detik kumulatif
+        // padahal server sehat — laporan Chandra 2026-12-16 21.44).
+        var healthFailStreak = 0;
+        var HEALTH_FAIL_BANNER_MIN = 3;
+        function noteBackendHealthy() {
+          healthFailStreak = 0;
+          retryStartedAt = 0;
+          offlineShown = false;
+          banner.classList.remove("show");
+        }
 
         var mediaRecorder = null;
         var mediaStream = null;
@@ -1289,6 +1304,7 @@
                 break;
               case "ready":
                 connected = true;
+                noteBackendHealthy(); // server terbukti hidup: spanduk palsu hilang
                 connectedSince = Date.now();
                 // retryAttempt TIDAK direset di sini: putus cepat berulang
                 // harus makin jarang (backoff), reset hanya setelah
@@ -1777,13 +1793,17 @@
         // Jadwalkan spanduk offline setelah masa tenggang: kalau koneksi
         // sudah kembali sebelum itu, timer dibatalkan (ready /
         // checkAndConnect / health sukses) dan spanduk tidak pernah muncul.
-        function scheduleOfflineBanner() {
+        function scheduleOfflineBanner(extended) {
           clearOfflineGrace();
           retryQuiet = true;
           offlineGraceTimerId = setTimeout(function () {
             offlineGraceTimerId = null;
             retryQuiet = false;
             if (connected) return; // sudah kembali sebelum 10 detik
+            // Health masih menjawab (streak kecil) = backend hidup,
+            // yang putus hanya soketnya: beri satu masa tenggang lagi
+            // sebelum spanduk, jangan bilang backend mati.
+            if (!extended && healthFailStreak < 2) { scheduleOfflineBanner(true); return; }
             offlineShown = true;
             setConn("err", "Terputus");
             setStatus("Koneksi terputus.", false);
@@ -1793,6 +1813,14 @@
           }, OFFLINE_GRACE_MS);
         }
         function showRetryExhausted() {
+          // Belum terbukti gagal berulang: jangan tampilkan "Backend
+          // belum aktif" — mulai jam retry dari nol dan coba lagi diam-diam.
+          if (healthFailStreak < HEALTH_FAIL_BANNER_MIN) {
+            retryLoopActive = true;
+            retryStartedAt = Date.now();
+            scheduleNextRetry();
+            return;
+          }
           clearOfflineGrace();
           offlineShown = true;
           retryLoopActive = false;
@@ -1819,7 +1847,7 @@
           if (!retryQuiet) {
             setConn("off", "Mencoba lagi…");
             setStatus("Mencoba menghubungkan lagi…", false);
-            banner.classList.add("show");
+            if (healthFailStreak >= HEALTH_FAIL_BANNER_MIN) banner.classList.add("show");
           }
           // Tombol Coba Lagi: sembunyikan selama masa tenggang; kalau
           // spanduk sudah tampil karena masa tenggang habis, biarkan
@@ -1852,7 +1880,7 @@
             if (!quiet) {
               setConn("off", "Mencoba lagi…");
               setStatus("Mencoba menghubungkan lagi…", false);
-              banner.classList.add("show");
+              if (healthFailStreak >= HEALTH_FAIL_BANNER_MIN) banner.classList.add("show");
             }
             retryBtn.style.display = "none";
             return;
@@ -1863,7 +1891,7 @@
           if (!quiet) {
             setConn("off", "Mencoba lagi…");
             setStatus("Mencoba menghubungkan lagi…", false);
-            banner.classList.add("show");
+            if (healthFailStreak >= HEALTH_FAIL_BANNER_MIN) banner.classList.add("show");
           }
           retryBtn.style.display = "none";
           scheduleNextRetry();
@@ -1890,6 +1918,7 @@
               healthInFlight = false;
               if (data && data.voice) voiceInfo.textContent = "Suara: " + data.voice;
               if (data && data.ok === false) throw new Error("health not ok");
+              noteBackendHealthy(); // health ok = backend hidup, spanduk wajib hilang
               retryLoopActive = false;
               clearRetryTimer();
               clearOfflineGrace();
@@ -1899,6 +1928,7 @@
             })
             .catch(function () {
               healthInFlight = false;
+              healthFailStreak++;
               if (timer) clearTimeout(timer);
               if (retryLoopActive) {
                 if (Date.now() - retryStartedAt >= RETRY_MAX_MS) {

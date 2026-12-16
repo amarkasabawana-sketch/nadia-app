@@ -913,6 +913,17 @@
         try {
           var savedVol = parseFloat(localStorage.getItem("nadiaVolume"));
           if (isFinite(savedVol)) nadiaVolume = Math.min(1.5, Math.max(0, savedVol));
+          // Kembalikan seperti awal install APK (Chandra 2026-12-16:
+          // suara awal besar, lalu kecil di 50%): sekali saja volume
+          // tersimpan yang kecil dinaikkan ke 100%. Sesudah itu
+          // geseran/perintah volume Chandra berlaku normal lagi.
+          if (!localStorage.getItem("nadiaVolumeAwal20261216")) {
+            localStorage.setItem("nadiaVolumeAwal20261216", "1");
+            if (nadiaVolume < 1) {
+              nadiaVolume = 1;
+              localStorage.setItem("nadiaVolume", "1");
+            }
+          }
         } catch (e) {}
         var liveGainNode = null; // GainNode putar Live (dibuat bersama konteksnya)
         function applyVolume() {

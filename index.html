@@ -290,6 +290,7 @@
         min-height: 22px;
       }
       #statusText.live { color: var(--accent); }
+      #statusText.listening-small { font-size: 12px; font-weight: 500; min-height: 16px; }
       #statusText.hidden-status { display: none; }
       .sleep-hint {
         margin: 8px 0 0;
@@ -806,11 +807,19 @@
         }
         function setStatus(text, live) {
           var t = text || "";
-          // Chandra 2026-12-16 (screenshot, silang hijau): tidak usah
-          // tulisan/ikon mendengarkan. Status siaga/mendengarkan
-          // disembunyikan total; status lain (berpikir, bicara,
-          // menghubungkan, galat) tetap tampil. Pill Terhubung tetap.
-          if (!t || /mendengarkan|menunggu dipanggil|mode live aktif —|otomatis aktif —|siap — ketuk mic/i.test(t)) {
+          // Chandra 2026-12-16 14:07: "Mendengarkan hanya tulisan
+          // kecil tanpa icon mic segala" — status mendengarkan
+          // (Live/Otomatis) tampil sebagai tulisan kecil saja,
+          // tanpa ikon/meter mic. Status siaga lain tetap
+          // disembunyikan; status lain (berpikir, bicara,
+          // menghubungkan, galat) tetap tampil seperti semula.
+          if (/mendengarkan/i.test(t)) {
+            statusText.textContent = "Mendengarkan...";
+            statusText.className = "listening-small";
+            statusText.id = "statusText";
+            return;
+          }
+          if (!t || /menunggu dipanggil|siap — ketuk mic/i.test(t)) {
             statusText.textContent = "";
             statusText.className = "hidden-status";
             statusText.id = "statusText";

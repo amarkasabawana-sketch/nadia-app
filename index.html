@@ -964,6 +964,48 @@
            (keluaran dipilih di HP/tab, bukan di aplikasi).
            Perintah saat musik berputar ditangani sisi server. */
 
+        /* Satu mic bersama (perbaikan 2026-12-16): Otomatis, Panggil,
+           Mode Live, rekam manual, dan memo TIDAK PERNAH meminta mic
+           bersamaan. Semua getUserMedia audio lewat antrean ini satu
+           per satu; permintaan yang sudah tidak diinginkan saat
+           gilirannya tiba (mis. Otomatis kalah oleh Mode Live) dibatalkan
+           sebelum menyentuh mic, dan stream yang datang terlambat untuk
+           pemilik yang sudah berhenti langsung dimatikan. Dulu tiap mode
+           meminta sendiri-sendiri: di WebView Android permintaan kedua
+           ditolak NotReadable ("mic dipakai aplikasi lain") padahal yang
+           memegang mic adalah Nadia sendiri. */
+        var micAcquireChain = Promise.resolve();
+        var lastWakeStopAt = 0;
+        function micCancelledError() {
+          var e = new Error("mic request cancelled"); e.name = "MicCancelledError"; return e;
+        }
+        function acquireMic(constraints, isStillWanted) {
+          var run = function () {
+            if (isStillWanted && !isStillWanted()) throw micCancelledError();
+            // SpeechRecognition (Panggil) melepas mic tidak seketika di
+            // Android; beri jeda singkat sesudahnya berhenti supaya
+            // permintaan berikutnya tidak kena NotReadable.
+            var wait = Math.max(0, 400 - (Date.now() - lastWakeStopAt));
+            var open = function () {
+              if (isStillWanted && !isStillWanted()) throw micCancelledError();
+              return navigator.mediaDevices.getUserMedia(constraints);
+            };
+            var opened = wait > 0
+              ? new Promise(function (res) { setTimeout(res, wait); }).then(open)
+              : open();
+            return opened.then(function (stream) {
+              if (isStillWanted && !isStillWanted()) {
+                stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                throw micCancelledError();
+              }
+              return stream;
+            });
+          };
+          var result = micAcquireChain.then(run, run);
+          micAcquireChain = result.then(function () {}, function () {});
+          return result;
+        }
+
         muteBtn.addEventListener("click", function () {
           muted = !muted;
           muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
@@ -1854,7 +1896,7 @@
             addSystem("Browser ini tidak mendukung perekaman suara. Pakai kolom ketik di bawah saja.", true);
             return;
           }
-          navigator.mediaDevices.getUserMedia({ audio: true })
+          acquireMic({ audio: true }, function () { return !liveMode && !memoRecording; })
             .then(function (stream) {
               mediaStream = stream;
               audioChunks = [];
@@ -1893,7 +1935,8 @@
               setStatus("Mendengarkan…", true);
               startMeter(stream);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.name === "MicCancelledError") return;
               addSystem("Izin mic ditolak atau mic tidak tersedia. Aktifkan izin microphone untuk halaman ini, atau pakai kolom ketik di bawah.", true);
             });
         }
@@ -1954,7 +1997,7 @@
           stopWakeListening();
           stopAutoMic();
           if (recording) stopRecording(false);
-          navigator.mediaDevices.getUserMedia({ audio: true })
+          acquireMic({ audio: true }, function () { return true; })
             .then(function (stream) {
               memoStream = stream;
               memoChunks = [];
@@ -1983,7 +2026,8 @@
               setStatus("● Merekam suara…", true);
               refreshControls();
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.name === "MicCancelledError") { restoreListeningAfterMemo(); return; }
               addSystem("Izin mikrofon ditolak — izinkan mikrofon di pengaturan browser HP.", true);
               restoreListeningAfterMemo();
             });
@@ -2274,14 +2318,22 @@
           }
         }
 
+        var autoMicRequest = null; // permintaan mic Otomatis yang sedang jalan
         function startAutoMic() {
-          if (!autoMode || autoStream || memoRecording || liveMode) return;
+          if (!autoMode || autoStream || autoMicRequest || memoRecording || liveMode) return;
           if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
-          navigator.mediaDevices.getUserMedia({ audio: true })
+          var req = { cancelled: false };
+          autoMicRequest = req;
+          var wanted = function () {
+            return !req.cancelled && autoMode && !liveMode && !memoRecording &&
+                   !(wakeMode && !awake);
+          };
+          acquireMic({ audio: true }, wanted)
             .then(function (stream) {
-              if (!autoMode || (wakeMode && !awake)) {
+              if (autoMicRequest === req) autoMicRequest = null;
+              if (!wanted()) {
                 stream.getTracks().forEach(function (t) { t.stop(); });
                 return;
               }
@@ -2304,7 +2356,9 @@
               }
               updateAutoStatus();
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (autoMicRequest === req) autoMicRequest = null;
+              if (err && err.name === "MicCancelledError") return;
               if (!autoMicErrorShown) {
                 autoMicErrorShown = true;
                 addSystem("Izin mic ditolak atau mic tidak tersedia — mode Otomatis butuh akses microphone. Aktifkan izin mic untuk halaman ini, atau matikan Otomatis dan pakai tombol mic / kolom ketik.", true);
@@ -2313,6 +2367,7 @@
         }
 
         function stopAutoMic() {
+          if (autoMicRequest) { autoMicRequest.cancelled = true; autoMicRequest = null; }
           stopAutoRecording(false);
           if (autoVadTimer) { clearInterval(autoVadTimer); autoVadTimer = null; }
           autoAnalyser = null;
@@ -3318,11 +3373,11 @@
 
         function onWakeEnd() {
           if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nadia..."
-          if (!wakeActive || !wakeMode || awake || !connected) return;
+          if (!wakeActive || !wakeMode || awake || !connected || liveMode) return;
           if (wakeRestartTimer) return;
           wakeRestartTimer = setTimeout(function () {
             wakeRestartTimer = null;
-            if (!wakeActive || !wakeMode || awake || !connected || !wakeRec) return;
+            if (!wakeActive || !wakeMode || awake || !connected || liveMode || !wakeRec) return;
             try { wakeRec.start(); } catch (e) { /* sudah jalan */ }
           }, 300);
         }
@@ -3337,6 +3392,7 @@
         }
 
         function stopWakeListening() {
+          if (wakeActive || wakeRec) lastWakeStopAt = Date.now();
           wakeActive = false;
           if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
           if (wakeSettleTimer) { clearTimeout(wakeSettleTimer); wakeSettleTimer = null; }
@@ -3344,7 +3400,7 @@
         }
 
         function startWakeListening() {
-          if (!wakeMode || awake || !connected || memoRecording || liveMode) return;
+          if (!wakeMode || awake || !connected || memoRecording || liveMode || liveStream) return;
           var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) {
             if (!wakeUnsupportedShown) {
@@ -3584,7 +3640,8 @@
           // cancellation + noise suppression eksplisit, mono.
           // EC inilah yang menahan gema suara Nadia dari speaker
           // dekat mic HP supaya tidak jadi giliran terus.
-          return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+          return acquireMic({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } },
+            function () { return liveMode; });
         }
         function handleLiveMicError(err) {
           var name = (err && err.name) || "";
@@ -3624,6 +3681,7 @@
         // diminta: di browser tanpa izin mic, server membuka sesi padahal
         // aplikasi tidak bisa menangkap suara sama sekali. Mengembalikan
         // false kalau browser tidak punya akses mic sama sekali.
+        var liveMicRequest = null; // permintaan mic Live yang sedang jalan
         function startLiveCapture(onMicOk) {
           if (liveStream) { if (onMicOk) onMicOk(); return true; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -3634,14 +3692,33 @@
             return false;
           }
           try { livePlaybackContext(); } catch (e) {}
+          // Permintaan mic Live yang sama tidak didobel: ketukan chip /
+          // reconnect / watchdog yang datang selagi mic diminta cukup
+          // ikut menunggu hasil permintaan yang sudah jalan.
+          if (liveMicRequest) {
+            if (onMicOk) liveMicRequest.waiters.push(onMicOk);
+            return true;
+          }
+          var req = { cancelled: false, waiters: onMicOk ? [onMicOk] : [], attempt: 0 };
+          liveMicRequest = req;
+          attemptLiveMic(req);
+          return true;
+        }
+        function attemptLiveMic(req) {
+          req.attempt++;
           // Izin ditolak (NotAllowed) tidak diulang tanpa ketukan
-          // pengguna — chip teks kecil jadi gesturnya.
+          // pengguna — chip teks kecil jadi gesturnya. NotReadable
+          // (mic baru saja dilepas mode lain, Android belum selesai
+          // melepasnya) dicoba lagi sendiri beberapa kali sebelum
+          // menyerah — pemilik tidak perlu mengetuk berulang-ulang.
           requestLiveMicStream()
             .then(function (stream) {
-              if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+              if (liveMicRequest === req) liveMicRequest = null;
+              if (req.cancelled || !liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
               liveStream = stream;
               liveMicErrorShown = ""; showMicPermitChip(false);
-              if (onMicOk) onMicOk();
+              var waiters = req.waiters; req.waiters = [];
+              waiters.forEach(function (cb) { try { cb(); } catch (e) {} });
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
                 if (!AC) throw new Error("no AudioContext");
@@ -3661,6 +3738,21 @@
               } catch (e) { startLiveProcessorFallback(null); }
             })
             .catch(function (err) {
+              if (req.cancelled || (err && err.name === "MicCancelledError")) {
+                if (liveMicRequest === req) liveMicRequest = null;
+                return;
+              }
+              var name = (err && err.name) || "";
+              if ((name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") &&
+                  liveMode && req.attempt < 4) {
+                setStatus("Mode Live — menyiapkan mic\u2026", true);
+                setTimeout(function () {
+                  if (!req.cancelled && liveMode && liveMicRequest === req) attemptLiveMic(req);
+                  else if (liveMicRequest === req) liveMicRequest = null;
+                }, 600 * req.attempt);
+                return;
+              }
+              if (liveMicRequest === req) liveMicRequest = null;
               // Mic gagal: TIDAK ada sesi server yang dibuka (live_start
               // hanya setelah mic terbukti terbuka), saklar TETAP nyala.
               // Bedakan sebabnya dengan jujur + tampilkan chip ketuk
@@ -3670,10 +3762,10 @@
               handleLiveMicError(err);
               refreshControls();
             });
-          return true;
         }
 
         function stopLiveCapture() {
+          if (liveMicRequest) { liveMicRequest.cancelled = true; liveMicRequest = null; }
           if (liveWorkletNode) { try { liveWorkletNode.disconnect(); liveWorkletNode.port.onmessage = null; } catch (e) {} liveWorkletNode = null; }
           if (liveProcNode) { try { liveProcNode.disconnect(); liveProcNode.onaudioprocess = null; } catch (e) {} liveProcNode = null; }
           if (liveCtx) { try { liveCtx.close(); } catch (e) {} liveCtx = null; }

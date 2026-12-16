@@ -2784,19 +2784,12 @@
             }
           } catch (e) {}
         }
-        // Redam musik saat Nadia bicara, lanjutkan setelahnya.
-        function duckMusicForNadia() {
-          try {
-            if (ytPlayer && ytReady && ytPlayer.getPlayerState() === 1) {
-              musicDucked = true; ytPlayer.pauseVideo();
-            }
-          } catch (e) {}
-        }
-        function unduckMusic() {
-          if (!musicDucked) return;
-          musicDucked = false;
-          try { if (ytPlayer && ytReady) ytPlayer.playVideo(); } catch (e) {}
-        }
+        // Tanpa ducking (Chandra menolak musik mengecil/membesar/
+        // berhenti-berlanjut): musik jalan terus apa adanya selagi
+        // Nadia bicara. Fungsi dipertahankan sebagai no-op supaya
+        // pemanggil lama tidak perlu diubah satu-satu.
+        function duckMusicForNadia() {}
+        function unduckMusic() { musicDucked = false; }
         (function () {
           // musicBigPlay adalah tautan <a> ke video persisnya di YouTube;
           // ketukan pengguna membuka watch?v=ID&autoplay=1 langsung.
@@ -3696,6 +3689,7 @@
         // restart otomatis sejak sesi terakhir sehat (tanpa batas, tidak
         // saklar dimatikan dengan pesan jelas sebagai cadangan terakhir).
         var lastLiveMicSpeech = 0;
+        var liveBargeChunks = 0; // chunk mic keras berurutan (barge-in lokal)
         var lastLiveRecv = 0;
         var liveSessionSince = 0;
         var liveAutoRestarts = 0;
@@ -3781,6 +3775,16 @@
           for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; }
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           if (micRms > 0.015) lastLiveMicSpeech = Date.now();
+          // Barge-in lokal: Chandra bicara keras selagi suara Nadia
+          // masih diputar -> buang antrean putar SEKARANG, jangan
+          // tunggu interupsi server (itu yang membuat Nadia terasa
+          // nyerocos tidak bisa dipotong). Ambang tinggi + beberapa
+          // chunk berurutan supaya gema speaker tidak memotong Nadia
+          // sendiri; mic tetap terkirim ke Live seperti biasa.
+          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.09) {
+            liveBargeChunks++;
+            if (liveBargeChunks >= 3) { liveBargeChunks = 0; flushLivePlayback(); }
+          } else if (micRms <= 0.09) liveBargeChunks = 0;
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
           // Kumpulkan ~100 ms seperti semula:

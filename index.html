@@ -684,6 +684,7 @@
     </div>
 
     <audio id="player" preload="auto" style="display:none"></audio>
+    <audio id="livePlayer" playsinline preload="auto" style="display:none"></audio>
 
     <script>
       (function () {
@@ -720,6 +721,7 @@
         var soundOnIcon = document.getElementById("soundOnIcon");
         var soundOffIcon = document.getElementById("soundOffIcon");
         var player = document.getElementById("player");
+        var livePlayer = document.getElementById("livePlayer");
         var cameraPanel = document.getElementById("cameraPanel");
         var cameraVideo = document.getElementById("cameraVideo");
         var cameraCount = document.getElementById("cameraCount");
@@ -3438,6 +3440,8 @@
         var liveCapBuf = [];               // Float32 terkumpul, menunggu ~100 ms
         var liveCapLen = 0;
         var livePlaybackCtx = null;        // AudioContext putar (buffer 24 kHz)
+        var liveStreamDest = null;         // tujuan stream -> elemen <audio> media
+        var liveMediaFallback = false;     // true = kembali ke ctx.destination
         var livePlayQueue = [];            // Float32Array antrean putar
         var livePlaySources = [];          // sumber yang sudah dijadwalkan (untuk flush)
         var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
@@ -3677,6 +3681,27 @@
           liveCapBuf = []; liveCapLen = 0;
         }
 
+        function ensureLiveMediaPlaying() {
+          if (!livePlayer || !liveStreamDest || liveMediaFallback) return;
+          if (!livePlayer.paused && !livePlayer.ended) return;
+          try {
+            var pr = livePlayer.play();
+            if (pr && pr.catch) pr.catch(function (err) {
+              // Autoplay belum diizinkan: coba lagi di chunk
+              // berikutnya (sesudah gestur/bicara). Kegagalan lain
+              // = elemen media tidak bisa dipakai -> destination.
+              if (err && err.name === "NotAllowedError") return;
+              fallbackLiveToDestination();
+            });
+          } catch (e) { fallbackLiveToDestination(); }
+        }
+        function fallbackLiveToDestination() {
+          if (liveMediaFallback || !livePlaybackCtx || !liveGainNode) return;
+          liveMediaFallback = true;
+          try { if (liveStreamDest) liveGainNode.disconnect(liveStreamDest); } catch (e) {}
+          try { liveGainNode.connect(livePlaybackCtx.destination); } catch (e2) {}
+          try { if (livePlayer) { livePlayer.pause(); livePlayer.srcObject = null; } } catch (e3) {}
+        }
         function livePlaybackContext() {
           if (livePlaybackCtx) return livePlaybackCtx;
           try {
@@ -3685,9 +3710,28 @@
             // Baseline awal (99b944d) persis: konteks 24 kHz.
             livePlaybackCtx = new AC({ sampleRate: 24000 });
             // Tambahan volume: sumber -> gain (slider) -> speaker.
+            // Jalur keluar lewat elemen <audio> media (seperti
+            // YouTube/pemutar biasa) supaya mengikuti rute media
+            // tab ke speaker Bluetooth; AudioContext.destination
+            // langsung di tab Android bisa nyangkut di speaker tab
+            // walau YouTube bunyi di Bluetooth. Gagal -> destination.
             liveGainNode = livePlaybackCtx.createGain();
             liveGainNode.gain.value = nadiaVolume;
-            liveGainNode.connect(livePlaybackCtx.destination);
+            var routedViaMedia = false;
+            try {
+              if (livePlayer && livePlaybackCtx.createMediaStreamDestination) {
+                liveStreamDest = livePlaybackCtx.createMediaStreamDestination();
+                liveGainNode.connect(liveStreamDest);
+                livePlayer.srcObject = liveStreamDest.stream;
+                livePlayer.volume = 1;
+                routedViaMedia = true;
+                ensureLiveMediaPlaying();
+              }
+            } catch (e2) { routedViaMedia = false; liveStreamDest = null; }
+            if (!routedViaMedia) {
+              liveMediaFallback = true;
+              liveGainNode.connect(livePlaybackCtx.destination);
+            }
             // Tombol Bluetooth: konteks putar BARU ini wajib
             // diarahkan + dibuktikan ulang (sink konteks lama tidak
             // berlaku di sini). Asinkron, tidak menahan jadwal suara.
@@ -3738,13 +3782,21 @@
           } catch (e) { return Promise.resolve(false); }
         }
         function applyBtSink(id) {
-          return Promise.all([setSinkChecked(livePlaybackCtx, id), setSinkChecked(player, id)])
+          return Promise.all([setSinkChecked(livePlaybackCtx, id), setSinkChecked(player, id), setSinkChecked(livePlayer, id)])
             .then(function (r) {
-              var ctxOk = r[0], playerOk = r[1];
+              var ctxOk = r[0], playerOk = r[1], liveOk = r[2];
+              // id "" = rute sistem: elemen media Live memang
+              // mengikuti keluaran tab seperti YouTube. Riset:
+              // setSinkId TIDAK tersedia di Chrome Android
+              // (batasan platform, Chromium 41276355), jadi di
+              // tab/HP setSinkId gagal/tiada bukan kegagalan rute
+              // sistem — yang menentukan rute media Android.
+              // Sink spesifik yang gagal tetap dilaporkan gagal.
+              var fine = function (v) { return v === true || id === ""; };
               return {
-                ok: ctxOk === true && playerOk === true,
-                pending: ctxOk === null && playerOk === true,
-                unsupported: ctxOk === false || playerOk === false
+                ok: fine(ctxOk) && fine(playerOk) && fine(liveOk) && ctxOk !== null,
+                pending: ctxOk === null && fine(playerOk) && fine(liveOk),
+                unsupported: id !== "" && (ctxOk === false || playerOk === false || liveOk === false)
               };
             });
         }
@@ -3895,6 +3947,7 @@
           if (muted) return;
           var ctx = livePlaybackContext();
           if (!ctx) return;
+          ensureLiveMediaPlaying();
           var f32;
           try { f32 = base64ToFloat32(b64); } catch (e) { return; }
           if (!f32.length) return;

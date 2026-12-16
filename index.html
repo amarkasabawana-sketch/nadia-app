@@ -140,12 +140,6 @@
       }
       .icon-btn svg { width: 22px; height: 22px; }
       .icon-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-deep); }
-      /* Tombol Bluetooth kecil (Chandra 2026-12-16: pilihan speaker
-         Bluetooth jangan dihapus): biru = suara Nadia ke speaker
-         Bluetooth, redup = speaker HP. Tanpa tulisan/pemilih besar. */
-      .bt-btn { width: 36px; height: 36px; color: var(--text-faint); }
-      .bt-btn svg { width: 18px; height: 18px; }
-      .bt-btn[aria-pressed="true"] { color: #7dd3fc; border-color: #0284c7; background: rgba(56,189,248,.14); }
 
       /* ---------- Offline banner ---------- */
       .banner {
@@ -552,11 +546,6 @@
       <div class="conn off" id="connPill" role="status">
         <span class="dot"></span><span id="connText">Memeriksa…</span>
       </div>
-      <button class="icon-btn bt-btn" id="btBtn" type="button" aria-pressed="false" aria-label="Suara Nadia ke speaker Bluetooth" title="Speaker Bluetooth: belum terbukti tersambung">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
-        </svg>
-      </button>
       <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Bisu / nyalakan suara Nadia" title="Suara Nadia: nyala">
         <svg id="soundOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
@@ -580,7 +569,7 @@
       <div class="empty" id="emptyState">
         <img class="nadia-hero" src="nadia-portrait.webp" alt="Foto Nadia">
         <p class="big">Halo, saya Nadia</p>
-        <p>Mode Panggil 'Nadia' menyala — panggil 'Nadia' lalu tanyakan apa saja, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Sambungkan kacamata Bluetooth supaya suara keluar di sana. Kalau mau cara lama, matikan saklar Panggil 'Nadia' lalu bicara kapan pun atau ketuk tombol mic.</p>
+        <p>Mode Panggil 'Nadia' menyala — panggil 'Nadia' lalu tanyakan apa saja, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Kalau mau cara lama, matikan saklar Panggil 'Nadia' lalu bicara kapan pun atau ketuk tombol mic.</p>
       </div>
     </main>
 
@@ -717,7 +706,6 @@
         var textInput = document.getElementById("textInput");
         var sendBtn = document.getElementById("sendBtn");
         var muteBtn = document.getElementById("muteBtn");
-        var btBtn = document.getElementById("btBtn");
         var soundOnIcon = document.getElementById("soundOnIcon");
         var soundOffIcon = document.getElementById("soundOffIcon");
         var player = document.getElementById("player");
@@ -973,7 +961,7 @@
            yang rumit (pemilih perangkat dan ducking) membuat HP ngebug. Kembali seperti semula:
            mic asli HP lewat getUserMedia({ audio: true }) bawaan
            browser, suara keluar mengikuti keluaran sistem HP
-           (speaker Bluetooth dipilih di HP, bukan di aplikasi).
+           (keluaran dipilih di HP/tab, bukan di aplikasi).
            Perintah saat musik berputar ditangani sisi server. */
 
         muteBtn.addEventListener("click", function () {
@@ -3595,7 +3583,7 @@
           // Baseline awal (99b944d, 2026-12-14) persis: echo
           // cancellation + noise suppression eksplisit, mono.
           // EC inilah yang menahan gema suara Nadia dari speaker
-          // Bluetooth dekat mic HP supaya tidak jadi giliran terus.
+          // dekat mic HP supaya tidak jadi giliran terus.
           return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
         }
         function handleLiveMicError(err) {
@@ -3645,11 +3633,7 @@
             }
             return false;
           }
-          // Rute media diklaim + elemen Live diputar DULU,
-          // baru mic dibuka: playback aktif sebelum getUserMedia
-          // menahan Android di rute media/Bluetooth.
           try { livePlaybackContext(); } catch (e) {}
-          startMediaRouteGuard();
           // Izin ditolak (NotAllowed) tidak diulang tanpa ketukan
           // pengguna — chip teks kecil jadi gesturnya.
           requestLiveMicStream()
@@ -3657,7 +3641,6 @@
               if (!liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
               liveStream = stream;
               liveMicErrorShown = ""; showMicPermitChip(false);
-              claimMediaRoute(); // tegaskan ulang sesudah mic aktif
               if (onMicOk) onMicOk();
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
@@ -3698,40 +3681,6 @@
           liveCapBuf = []; liveCapLen = 0;
         }
 
-        // Klaim rute MEDIA (bukan komunikasi): getUserMedia di
-        // Chrome Android membuka MODE_IN_COMMUNICATION sehingga
-        // rute bisa pindah dari speaker Bluetooth (A2DP/media)
-        // ke speaker tab/earpiece sesaat sesudah izin dicentang
-        // ulang. Deklarasikan sesi playback + MediaSession
-        // SEBELUM mic dibuka dan tegaskan ulang berkala; elemen
-        // media Live yang terus berputar (keepalive) menahan
-        // rute media seperti YouTube. Semua feature-detect.
-        var mediaRouteTimer = null;
-        function claimMediaRoute() {
-          try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
-          try {
-            if ("mediaSession" in navigator) {
-              if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: "Nadia", artist: "Mode Live" });
-              navigator.mediaSession.playbackState = "playing";
-            }
-          } catch (e2) {}
-          ensureLiveMediaPlaying();
-        }
-        function startMediaRouteGuard() {
-          claimMediaRoute();
-          if (mediaRouteTimer) return;
-          mediaRouteTimer = setInterval(function () {
-            if (!liveMode) { clearInterval(mediaRouteTimer); mediaRouteTimer = null; return; }
-            claimMediaRoute();
-            try { if (livePlaybackCtx && livePlaybackCtx.state === "suspended") livePlaybackCtx.resume(); } catch (e) {}
-          }, 4000);
-          try {
-            if (navigator.mediaDevices && navigator.mediaDevices.addEventListener && !startMediaRouteGuard._dc) {
-              startMediaRouteGuard._dc = true;
-              navigator.mediaDevices.addEventListener("devicechange", function () { if (liveMode) claimMediaRoute(); });
-            }
-          } catch (e2) {}
-        }
         function ensureLiveMediaPlaying() {
           if (!livePlayer || !liveStreamDest || liveMediaFallback) return;
           if (!livePlayer.paused && !livePlayer.ended) return;
@@ -3761,11 +3710,8 @@
             // Baseline awal (99b944d) persis: konteks 24 kHz.
             livePlaybackCtx = new AC({ sampleRate: 24000 });
             // Tambahan volume: sumber -> gain (slider) -> speaker.
-            // Jalur keluar lewat elemen <audio> media (seperti
-            // YouTube/pemutar biasa) supaya mengikuti rute media
-            // tab ke speaker Bluetooth; AudioContext.destination
-            // langsung di tab Android bisa nyangkut di speaker tab
-            // walau YouTube bunyi di Bluetooth. Gagal -> destination.
+            // Jalur keluar lewat elemen <audio> media biasa,
+            // mengikuti keluaran bawaan perangkat. Gagal -> destination.
             liveGainNode = livePlaybackCtx.createGain();
             liveGainNode.gain.value = nadiaVolume;
             var routedViaMedia = false;
@@ -3783,216 +3729,10 @@
               liveMediaFallback = true;
               liveGainNode.connect(livePlaybackCtx.destination);
             }
-            // Tombol Bluetooth: konteks putar BARU ini wajib
-            // diarahkan + dibuktikan ulang (sink konteks lama tidak
-            // berlaku di sini). Asinkron, tidak menahan jadwal suara.
-            if (btOn) routeToBluetoothSpeaker(livePlaybackCtx);
             if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
         }
-        // Speaker Bluetooth (Chandra 2026-12-16: "jangan dihapus
-        // dong"): tombol Bluetooth kecil di header, sebelah
-        // Terhubung. Biru HANYA bila setSinkId benar-benar berhasil
-        // di konteks putar Live saat ini + pemutar biasa; gagal /
-        // belum terbukti = redup + status jujur menyebut nama
-        // perangkat. Perangkat yang diingat dari HP lain (mis.
-        // pindah ke tab) dilupakan lalu dicari ulang. Bila ada
-        // beberapa keluaran masuk akal, ketuk berikutnya pindah ke
-        // keluaran berikutnya (status menyebut namanya), sesudah
-        // yang terakhir ketuk lagi = speaker HP/tab. Ketuk hanya
-        // mengganti sink keluaran — mic, sesi Live, dan koneksi
-        // tidak disentuh sama sekali.
-        var btOn = true;
-        var btDeviceId = "";
-        var btDeviceName = "";
-        var btApplied = false;   // terbukti berhasil di konteks saat ini
-        var btLastFailed = false;
-        var btCandidates = [];
-        var btCycleId = null;    // pilihan terakhir dicoba ("" = keluaran tab)
-        var btInternalId = "";   // speaker HP/tab bila berlabel jelas
-        try {
-          btOn = localStorage.getItem("nadiaBtSpeaker") !== "0";
-          btDeviceId = localStorage.getItem("nadiaBtDeviceId") || "";
-          btDeviceName = localStorage.getItem("nadiaBtDeviceName") || "";
-        } catch (e) {}
-        function paintBtBtn() {
-          if (!btBtn) return;
-          var blue = btOn && btApplied;
-          btBtn.setAttribute("aria-pressed", blue ? "true" : "false");
-          btBtn.title = blue ? ("Speaker Bluetooth: " + (btDeviceName || "tersambung"))
-            : btOn ? "Speaker Bluetooth: belum terbukti tersambung"
-            : "Speaker Bluetooth: mati (speaker HP/tab)";
-          btBtn.setAttribute("aria-label", blue ? "Suara Nadia ke speaker Bluetooth" : "Suara Nadia di speaker HP/tab");
-        }
-        function setSinkChecked(target, id) {
-          if (!target) return Promise.resolve(null); // target belum ada
-          if (typeof target.setSinkId !== "function") return Promise.resolve(false);
-          try {
-            return Promise.resolve(target.setSinkId(id)).then(function () { return true; }, function () { return false; });
-          } catch (e) { return Promise.resolve(false); }
-        }
-        function applyBtSink(id) {
-          return Promise.all([setSinkChecked(livePlaybackCtx, id), setSinkChecked(player, id), setSinkChecked(livePlayer, id)])
-            .then(function (r) {
-              var ctxOk = r[0], playerOk = r[1], liveOk = r[2];
-              // id "" = rute sistem: elemen media Live memang
-              // mengikuti keluaran tab seperti YouTube. Riset:
-              // setSinkId TIDAK tersedia di Chrome Android
-              // (batasan platform, Chromium 41276355), jadi di
-              // tab/HP setSinkId gagal/tiada bukan kegagalan rute
-              // sistem — yang menentukan rute media Android.
-              // Sink spesifik yang gagal tetap dilaporkan gagal.
-              var fine = function (v) { return v === true || id === ""; };
-              return {
-                ok: fine(ctxOk) && fine(playerOk) && fine(liveOk) && ctxOk !== null,
-                pending: ctxOk === null && fine(playerOk) && fine(liveOk),
-                unsupported: id !== "" && (ctxOk === false || playerOk === false || liveOk === false)
-              };
-            });
-        }
-        function btOutputScore(d) {
-          var label = (d.label || "").trim();
-          if (/mouse|keyboard|touchpad/i.test(label)) return -1;
-          if (/earpiece|receiver|communications|built-?in|internal/i.test(label) && !/bluetooth/i.test(label)) return -1;
-          if (/speaker\s+(hp|tab|tablet|ponsel|phone)/i.test(label) && !/bluetooth/i.test(label)) return -1;
-          if (/bluetooth/i.test(label)) return 100;
-          if (/\bbt\b/i.test(label)) return 80;
-          if (/jbl|soundcore|anker|headset|earbuds|tws|headphone/i.test(label)) return 60;
-          if (/sound|audio/i.test(label)) return 40;
-          if (/speaker/i.test(label)) return 20;
-          return label ? 10 : 1;
-        }
-        function btCandidatesFrom(devs) {
-          var outs = (devs || []).filter(function (d) {
-            return d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications";
-          }).map(function (d, i) { return { d: d, i: i, score: btOutputScore(d) }; })
-            .filter(function (x) { return x.score > 0; });
-          // Hanya keluaran yang jelas speaker eksternal/Bluetooth.
-          // Tanpa label jelas JANGAN memaksa sink asal: rute sistem
-          // tab sudah benar (YouTube bunyi di speaker Bluetooth),
-          // sink asal justru bisa membelokkan suara ke speaker tab.
-          var list = outs.filter(function (x) { return x.score >= 40; });
-          list.sort(function (a, b) { return b.score - a.score || a.i - b.i; });
-          return list.map(function (x) { return x.d; });
-        }
-        function findBtOutput(devs) {
-          var cands = btCandidatesFrom(devs);
-          if (btDeviceId) {
-            var remembered = cands.filter(function (d) { return d.deviceId === btDeviceId; })[0];
-            if (remembered) return remembered;
-          }
-          return cands[0] || null;
-        }
-        var btRouteInFlight = null;
-        // mode: "best" (diingat/terbaik) atau "next" (ketuk = keluaran berikutnya)
-        function routeToBluetoothSpeaker(ctx, mode) {
-          if (!btOn) {
-            btApplied = false; paintBtBtn();
-            // Mati = speaker HP/tab bila berlabel jelas; bila tidak,
-            // ikuti keluaran tab (browser tidak bisa memaksa).
-            return applyBtSink(btInternalId || "").then(function () { return { ok: false, off: true, internal: !!btInternalId }; });
-          }
-          if (btRouteInFlight) return btRouteInFlight;
-          if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
-            btApplied = false; btLastFailed = true; paintBtBtn();
-            return Promise.resolve({ ok: false, unsupported: true });
-          }
-          btRouteInFlight = navigator.mediaDevices.enumerateDevices().then(function (devs) {
-            var outs = (devs || []).filter(function (d) { return d.kind === "audiooutput"; });
-            // Ingatan dari perangkat lain (HP -> tab): id tidak ada
-            // di daftar ini = lupakan, jangan dipakai membabi buta.
-            if (btDeviceId && !outs.some(function (d) { return d.deviceId === btDeviceId; })) {
-              btDeviceId = ""; btDeviceName = "";
-              try { localStorage.removeItem("nadiaBtDeviceId"); localStorage.removeItem("nadiaBtDeviceName"); } catch (e) {}
-            }
-            btCandidates = btCandidatesFrom(devs);
-            var internal = outs.filter(function (d) { return /earpiece|receiver|built-?in|internal|speaker\s+(hp|tab|tablet|ponsel|phone)/i.test(d.label || ""); })[0];
-            btInternalId = internal ? internal.deviceId : "";
-            // Pilihan: "" = keluaran tab (rute sistem, seperti
-            // YouTube — terbukti bunyi di speaker Bluetooth tab),
-            // lalu speaker Bluetooth berlabel jelas satu per satu.
-            var options = [""].concat(btCandidates.map(function (d) { return d.deviceId; }));
-            var pickId;
-            if (mode === "next") {
-              var idx = options.indexOf(btCycleId);
-              if (idx >= 0 && idx + 1 >= options.length) return { ok: false, cycleEnd: true };
-              pickId = options[idx + 1] !== undefined ? options[idx + 1] : "";
-            } else {
-              // Nyala = ikuti keluaran tab seperti YouTube (rute
-              // sistem terbukti bunyi di speaker Bluetooth).
-              // Speaker berlabel hanya dipakai bila Chandra memilihnya
-              // sendiri lewat ketukan (btCycleId), lalu pilihan itu
-              // diterapkan ulang saat konteks Live dibuat.
-              pickId = (btCycleId && options.indexOf(btCycleId) > 0) ? btCycleId : "";
-            }
-            btCycleId = pickId;
-            var pick = btCandidates.filter(function (d) { return d.deviceId === pickId; })[0] || null;
-            btDeviceId = pickId;
-            btDeviceName = pick ? (pick.label || "").trim() : "keluaran tab (seperti YouTube)";
-            try {
-              localStorage.setItem("nadiaBtDeviceId", btDeviceId);
-              localStorage.setItem("nadiaBtDeviceName", btDeviceName);
-            } catch (e) {}
-            return applyBtSink(btDeviceId).then(function (res) {
-              if (!res.ok && !res.pending && btDeviceId) {
-                // Sink speaker gagal: jangan paksa — kembali ke rute
-                // sistem tab yang terbukti bunyi di speaker.
-                return applyBtSink("").then(function (res2) {
-                  btApplied = res2.ok;
-                  btLastFailed = !res2.ok && !res2.pending;
-                  paintBtBtn();
-                  return { ok: res2.ok, pending: res2.pending, unsupported: res2.unsupported, name: "keluaran tab (seperti YouTube)", fellBack: true };
-                });
-              }
-              btApplied = res.ok;
-              btLastFailed = !res.ok && !res.pending;
-              paintBtBtn();
-              return { ok: res.ok, pending: res.pending, unsupported: res.unsupported, name: btDeviceName };
-            });
-          }).catch(function () {
-            btApplied = false; btLastFailed = true; paintBtBtn();
-            return { ok: false, failed: true };
-          }).then(function (r) { btRouteInFlight = null; return r; });
-          return btRouteInFlight;
-        }
-        function btStatus(text, isError) {
-          setStatus(text, isError);
-          setTimeout(function () { if (statusText.textContent === text) setStatus("", false); }, 4000);
-        }
-        function btReport(res) {
-          var name = res.name || "speaker tanpa nama";
-          if (res.ok) btStatus("Suara Nadia ke " + name, false);
-          else if (res.pending) btStatus("Suara Nadia ke " + name + " — biru setelah suara Live mulai", false);
-          else if (res.unsupported) btStatus("Browser ini belum bisa memilih speaker Bluetooth — suara mengikuti keluaran perangkat", true);
-          else btStatus("Gagal mengarahkan suara ke " + name + " — ketuk lagi untuk coba keluaran lain", true);
-        }
-        if (btBtn) btBtn.addEventListener("click", function () {
-          if (!btOn) {
-            btOn = true; btCycleId = null; // nyala lagi = keluaran tab dulu
-            try { localStorage.setItem("nadiaBtSpeaker", "1"); } catch (e) {}
-            paintBtBtn();
-            routeToBluetoothSpeaker(livePlaybackCtx, "best").then(btReport);
-            return;
-          }
-          // Sudah terbukti / gagal di satu keluaran: ketuk = keluaran
-          // berikutnya (sesudah terakhir = speaker HP/tab). Belum
-          // terbukti sama sekali: ketuk = coba lagi yang terbaik.
-          var mode = (btApplied || btLastFailed) ? "next" : "best";
-          routeToBluetoothSpeaker(livePlaybackCtx, mode).then(function (res) {
-            if (res.cycleEnd) {
-              btOn = false; btApplied = false; btLastFailed = false;
-              try { localStorage.setItem("nadiaBtSpeaker", "0"); } catch (e) {}
-              applyBtSink(btInternalId || "");
-              paintBtBtn();
-              btStatus(btInternalId ? "Suara Nadia di speaker HP/tab" : "Suara Nadia mengikuti keluaran tab", false);
-              return;
-            }
-            btReport(res);
-          });
-        });
-        paintBtBtn();
-        routeToBluetoothSpeaker(null, "best"); // pilih otomatis saat dibuka; biru hanya setelah terbukti di konteks Live
         function enqueueLiveAudio(b64) {
           if (typeof duckMusicForNadia === "function") duckMusicForNadia();
           if (muted) return;

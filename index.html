@@ -964,46 +964,109 @@
            (keluaran dipilih di HP/tab, bukan di aplikasi).
            Perintah saat musik berputar ditangani sisi server. */
 
-        /* Satu mic bersama (perbaikan 2026-12-16): Otomatis, Panggil,
-           Mode Live, rekam manual, dan memo TIDAK PERNAH meminta mic
-           bersamaan. Semua getUserMedia audio lewat antrean ini satu
-           per satu; permintaan yang sudah tidak diinginkan saat
-           gilirannya tiba (mis. Otomatis kalah oleh Mode Live) dibatalkan
-           sebelum menyentuh mic, dan stream yang datang terlambat untuk
-           pemilik yang sudah berhenti langsung dimatikan. Dulu tiap mode
-           meminta sendiri-sendiri: di WebView Android permintaan kedua
-           ditolak NotReadable ("mic dipakai aplikasi lain") padahal yang
-           memegang mic adalah Nadia sendiri. */
-        var micAcquireChain = Promise.resolve();
+        /* SATU MIC BERSAMA PERSISTEN (perbaikan 2026-12-16 17:26):
+           Bukti di HP Chandra: Live mati mic hidup, Live nyala mic mati
+           (NotReadableError), semua saklar nyala. Serah-terima stream
+           saja tidak cukup: saat siaga, Panggil (SpeechRecognition)
+           memegang mic sendiri, dan stream Otomatis belum tentu hidup
+           saat Live mulai, jadi getUserMedia Live balapan dengan
+           SpeechRecognition yang belum selesai melepas mic.
+           Sekarang mic diambil SEKALI { audio: true } menjadi
+           sharedMicStream dan dipakai bersama Otomatis / Mode Live /
+           rekam manual / memo. Ganti mode hanya menjeda pemrosesan,
+           track TIDAK PERNAH dimatikan, Live tidak pernah meminta mic
+           lagi. SpeechRecognition hanya boleh jalan saat siaga panggil
+           (Live tidak aktif); sebelum mic bersama diambil, SR dihentikan
+           dan ditunggu benar-benar lepas (onend + jeda), bukan ditebak.
+           Satu-satunya pelepasan stream bersama: sebelum SR siaga mulai
+           (releaseSharedMicForWake), supaya SR tidak balapan dengan
+           stream yang masih ditahan; sesudah dipanggil "Nadia", mic
+           bersama diambil sekali lagi lewat jalur yang sama. */
+        var sharedMicStream = null;   // satu-satunya stream mic Nadia
+        var sharedMicPromise = null;  // pengambilan pertama yang sedang jalan
+        var sharedMicGen = 0;         // generasi: naik saat mic diserahkan ke SR siaga
         var lastWakeStopAt = 0;
+        var wakeRecRunning = false;   // SpeechRecognition benar-benar jalan
+        var wakeReleaseWaiters = [];
         function micCancelledError() {
           var e = new Error("mic request cancelled"); e.name = "MicCancelledError"; return e;
         }
-        function acquireMic(constraints, isStillWanted) {
-          var run = function () {
-            if (isStillWanted && !isStillWanted()) throw micCancelledError();
-            // SpeechRecognition (Panggil) melepas mic tidak seketika di
-            // Android; beri jeda singkat sesudahnya berhenti supaya
-            // permintaan berikutnya tidak kena NotReadable.
+        function sharedMicAlive() {
+          return !!(sharedMicStream && sharedMicStream.getTracks().some(function (t) { return t.readyState === "live"; }));
+        }
+        function noteWakeRecEnded() {
+          if (!wakeRecRunning) return;
+          wakeRecRunning = false;
+          lastWakeStopAt = Date.now();
+          var waiters = wakeReleaseWaiters; wakeReleaseWaiters = [];
+          waiters.forEach(function (res) { try { res(); } catch (e) {} });
+        }
+        function waitWakeMicReleased() {
+          var settle = function () {
             var wait = Math.max(0, 400 - (Date.now() - lastWakeStopAt));
-            var open = function () {
-              if (isStillWanted && !isStillWanted()) throw micCancelledError();
-              return navigator.mediaDevices.getUserMedia(constraints);
-            };
-            var opened = wait > 0
-              ? new Promise(function (res) { setTimeout(res, wait); }).then(open)
-              : open();
-            return opened.then(function (stream) {
-              if (isStillWanted && !isStillWanted()) {
+            return wait > 0
+              ? new Promise(function (res) { setTimeout(res, wait); })
+              : Promise.resolve();
+          };
+          if (!wakeRecRunning) return settle();
+          // Tunggu onend SR (mic benar-benar lepas), maksimal 2 dtk,
+          // lalu jeda settle Android sebelum getUserMedia.
+          return new Promise(function (res) {
+            var done = false;
+            var finish = function () { if (!done) { done = true; res(); } };
+            wakeReleaseWaiters.push(finish);
+            setTimeout(finish, 2000);
+          }).then(settle);
+        }
+        function releaseSharedMicForWake() {
+          // Hanya untuk memberi mic ke SpeechRecognition siaga.
+          if (sharedMicStream) {
+            sharedMicStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+            sharedMicStream = null;
+          }
+          sharedMicPromise = null;
+          sharedMicGen++; // pengambilan yang masih jalan dibatalkan hasilnya
+        }
+        function acquireMic(constraints, isStillWanted) {
+          // Stream bersama sudah hidup: pakai apa adanya, nol
+          // getUserMedia baru — ini jalur Mode Live setiap kali.
+          if (sharedMicAlive()) {
+            if (isStillWanted && !isStillWanted()) return Promise.reject(micCancelledError());
+            return Promise.resolve(sharedMicStream);
+          }
+          if (sharedMicStream) sharedMicStream = null; // track sudah mati
+          if (!sharedMicPromise) {
+            var gen = sharedMicGen;
+            sharedMicPromise = waitWakeMicReleased().then(function () {
+              if (gen !== sharedMicGen) throw micCancelledError();
+              return navigator.mediaDevices.getUserMedia({ audio: true });
+            }).then(function (stream) {
+              if (gen !== sharedMicGen) {
+                // Siaga SR keburu mulai: jangan tahan mic di tengah SR.
                 stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
                 throw micCancelledError();
               }
+              sharedMicStream = stream;
+              sharedMicPromise = null;
+              stream.getTracks().forEach(function (t) {
+                try { t.onended = function () {
+                  if (sharedMicStream === stream) sharedMicStream = null;
+                  if (typeof autoStream !== "undefined" && autoStream === stream) autoStream = null;
+                  if (typeof liveStream !== "undefined" && liveStream === stream) liveStream = null;
+                }; } catch (e) {}
+              });
               return stream;
+            }).catch(function (err) {
+              sharedMicPromise = null;
+              throw err;
             });
-          };
-          var result = micAcquireChain.then(run, run);
-          micAcquireChain = result.then(function () {}, function () {});
-          return result;
+          }
+          // Semua peminta menunggu pengambilan yang sama; yang sudah
+          // tidak diinginkan dibatalkan TANPA mematikan stream bersama.
+          return sharedMicPromise.then(function (stream) {
+            if (isStillWanted && !isStillWanted()) throw micCancelledError();
+            return stream;
+          });
         }
 
         muteBtn.addEventListener("click", function () {
@@ -1884,10 +1947,8 @@
           meterFill.style.width = "0%";
         }
         function releaseStream() {
-          if (mediaStream) {
-            mediaStream.getTracks().forEach(function (t) { t.stop(); });
-            mediaStream = null;
-          }
+          // Stream mic bersama TIDAK dimatikan; hanya lepas referensi.
+          mediaStream = null;
         }
 
         function startRecording() {
@@ -1896,6 +1957,7 @@
             addSystem("Browser ini tidak mendukung perekaman suara. Pakai kolom ketik di bawah saja.", true);
             return;
           }
+          stopWakeListening();
           acquireMic({ audio: true }, function () { return !liveMode && !memoRecording; })
             .then(function (stream) {
               mediaStream = stream;
@@ -2049,9 +2111,7 @@
           stopIcon.style.display = "none";
           var chunks = memoChunks;
           memoChunks = [];
-          var stream = memoStream;
-          memoStream = null;
-          if (stream) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          memoStream = null; // stream bersama tetap hidup untuk mode berikutnya
           if (!chunks.length) {
             addSystem("Rekaman suara kosong — tidak ada suara yang terekam.", true);
             restoreListeningAfterMemo();
@@ -2319,36 +2379,11 @@
         }
 
         var autoMicRequest = null; // permintaan mic Otomatis yang sedang jalan
-        var handedMicStream = null; // stream mic hidup yang diserahkan antar-mode tanpa dimatikan
         function startAutoMic() {
           if (!autoMode || autoStream || autoMicRequest || memoRecording || liveMode) return;
           if (wakeMode && !awake) return;
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
               typeof MediaRecorder === "undefined") return;
-          if (handedMicStream) {
-            var hs = handedMicStream; handedMicStream = null;
-            if (hs.getTracks().some(function (t) { return t.readyState === "live"; })) {
-              autoStream = hs;
-              try {
-                var AC2 = window.AudioContext || window.webkitAudioContext;
-                if (AC2) {
-                  autoCtx = new AC2();
-                  if (autoCtx.state === "suspended") autoCtx.resume();
-                  var src2 = autoCtx.createMediaStreamSource(hs);
-                  autoAnalyser = autoCtx.createAnalyser();
-                  autoAnalyser.fftSize = 512;
-                  src2.connect(autoAnalyser);
-                }
-              } catch (e) { autoAnalyser = null; }
-              if (autoAnalyser && !autoVadTimer) {
-                vadLoudSince = 0; vadLastLoudAt = 0;
-                autoVadTimer = setInterval(vadTick, 50);
-              }
-              updateAutoStatus();
-              return;
-            }
-            hs.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-          }
           var req = { cancelled: false };
           autoMicRequest = req;
           var wanted = function () {
@@ -2358,10 +2393,7 @@
           acquireMic({ audio: true }, wanted)
             .then(function (stream) {
               if (autoMicRequest === req) autoMicRequest = null;
-              if (!wanted()) {
-                stream.getTracks().forEach(function (t) { t.stop(); });
-                return;
-              }
+              if (!wanted()) return; // stream bersama tetap hidup
               autoStream = stream;
               try {
                 var AC = window.AudioContext || window.webkitAudioContext;
@@ -2391,23 +2423,13 @@
             });
         }
 
-        function stopAutoMic(keepStream) {
+        function stopAutoMic() {
           if (autoMicRequest) { autoMicRequest.cancelled = true; autoMicRequest = null; }
           stopAutoRecording(false);
           if (autoVadTimer) { clearInterval(autoVadTimer); autoVadTimer = null; }
           autoAnalyser = null;
           if (autoCtx) { try { autoCtx.close(); } catch (e) {} autoCtx = null; }
-          if (autoStream) {
-            // Serahkan stream yang MASIH HIDUP ke Mode Live: mematikan
-            // lalu meminta mic lagi (constraint berbeda) ditolak WebView
-            // Android sebagai "dipakai aplikasi lain" (2026-12-16).
-            if (keepStream && autoStream.getTracks().some(function (t) { return t.readyState === "live"; })) {
-              handedMicStream = autoStream;
-            } else {
-              autoStream.getTracks().forEach(function (t) { t.stop(); });
-            }
-            autoStream = null;
-          }
+          autoStream = null; // jeda pemrosesan saja; stream bersama TIDAK dimatikan
         }
 
         function vadTick() {
@@ -3404,13 +3426,15 @@
         }
 
         function onWakeEnd() {
+          noteWakeRecEnded(); // mic SR benar-benar lepas di sini
           if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nadia..."
           if (!wakeActive || !wakeMode || awake || !connected || liveMode) return;
           if (wakeRestartTimer) return;
           wakeRestartTimer = setTimeout(function () {
             wakeRestartTimer = null;
             if (!wakeActive || !wakeMode || awake || !connected || liveMode || !wakeRec) return;
-            try { wakeRec.start(); } catch (e) { /* sudah jalan */ }
+            wakeRecRunning = true;
+            try { wakeRec.start(); } catch (e) { if (!e || e.name !== "InvalidStateError") noteWakeRecEnded(); }
           }, 300);
         }
 
@@ -3424,14 +3448,16 @@
         }
 
         function stopWakeListening() {
-          if (wakeActive || wakeRec) lastWakeStopAt = Date.now();
           wakeActive = false;
           if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
           if (wakeSettleTimer) { clearTimeout(wakeSettleTimer); wakeSettleTimer = null; }
-          if (wakeRec) { try { wakeRec.stop(); } catch (e) {} }
+          if (wakeRec && wakeRecRunning) { try { wakeRec.stop(); } catch (e) {} }
+          // wakeRecRunning dibersihkan di onWakeEnd; acquireMic menunggu
+          // itu (waitWakeMicReleased) sebelum menyentuh mic.
         }
 
         function startWakeListening() {
+          // SR hanya saat siaga: tidak pernah bersamaan Live/Otomatis aktif.
           if (!wakeMode || awake || !connected || memoRecording || liveMode || liveStream) return;
           var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) {
@@ -3442,6 +3468,9 @@
             setWakeMode(false);
             return;
           }
+          // Beri mic ke SR: stream bersama dilepas dulu supaya tidak
+          // balapan; sesudah dipanggil, acquireMic mengambilnya lagi.
+          releaseSharedMicForWake();
           wakeActive = true;
           if (!wakeRec) {
             try { wakeRec = new SR(); } catch (e) { wakeRec = null; }
@@ -3454,7 +3483,8 @@
             wakeRec.onerror = onWakeError;
           }
           wakePendingText = "";
-          try { wakeRec.start(); } catch (e) { /* sudah jalan */ }
+          wakeRecRunning = true;
+          try { wakeRec.start(); } catch (e) { if (!e || e.name !== "InvalidStateError") noteWakeRecEnded(); }
         }
 
         function setWakeMode(on) {
@@ -3668,21 +3698,11 @@
           if (chip) chip.classList.toggle("show", Boolean(show));
         }
         function requestLiveMicStream() {
-          // Mic yang sama persis dengan jalur yang terbukti hidup
-          // (Otomatis): stream diserahkan tanpa dimatikan; kalau tidak
-          // ada, constraint IDENTIK { audio: true }. Dulu Live meminta
-          // { echoCancellation, noiseSuppression, channelCount: 1 }
-          // sesudah stream Otomatis dimatikan — WebView Android menolak
-          // permintaan kedua itu (NotReadable, "dipakai aplikasi lain")
-          // sehingga mic realtime mati begitu Mode Live menyala,
-          // padahal Live mati mic hidup (Chandra, 2026-12-16).
-          if (handedMicStream) {
-            var hs = handedMicStream; handedMicStream = null;
-            if (hs.getTracks().some(function (t) { return t.readyState === "live"; })) {
-              return Promise.resolve(hs);
-            }
-            hs.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-          }
+          // Mic bersama persisten: Live memakai stream yang sama dengan
+          // Otomatis/manual/memo dan tidak pernah meminta mic baru
+          // selagi stream itu hidup (acquireMic mengembalikan apa adanya).
+          // Pengambilan pertama menunggu SpeechRecognition benar-benar
+          // melepas mic. Constraint selalu identik { audio: true }.
           return acquireMic({ audio: true },
             function () { return liveMode; });
         }
@@ -3757,7 +3777,7 @@
           requestLiveMicStream()
             .then(function (stream) {
               if (liveMicRequest === req) liveMicRequest = null;
-              if (req.cancelled || !liveMode) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+              if (req.cancelled || !liveMode) return; // stream bersama tetap hidup
               liveStream = stream;
               liveMicErrorShown = ""; showMicPermitChip(false);
               var waiters = req.waiters; req.waiters = [];
@@ -3807,19 +3827,12 @@
             });
         }
 
-        function stopLiveCapture(keepStream) {
+        function stopLiveCapture() {
           if (liveMicRequest) { liveMicRequest.cancelled = true; liveMicRequest = null; }
           if (liveWorkletNode) { try { liveWorkletNode.disconnect(); liveWorkletNode.port.onmessage = null; } catch (e) {} liveWorkletNode = null; }
           if (liveProcNode) { try { liveProcNode.disconnect(); liveProcNode.onaudioprocess = null; } catch (e) {} liveProcNode = null; }
           if (liveCtx) { try { liveCtx.close(); } catch (e) {} liveCtx = null; }
-          if (liveStream) {
-            if (keepStream && liveStream.getTracks().some(function (t) { return t.readyState === "live"; })) {
-              handedMicStream = liveStream;
-            } else {
-              liveStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-            }
-            liveStream = null;
-          }
+          liveStream = null; // jeda pemrosesan saja; stream bersama TIDAK dimatikan
           liveCapBuf = []; liveCapLen = 0;
         }
 
@@ -3971,7 +3984,7 @@
             if (!connected) { addSystem("Belum terhubung — Mode Live akan menyala setelah tersambung.", false); return; }
             // Satu mic: matikan pendengar lain (wake-word + VAD + rekam manual).
             stopWakeListening();
-            stopAutoMic(true); // stream hidup diserahkan ke Live, tidak dimatikan
+            stopAutoMic(); // jeda Otomatis; stream bersama dipakai Live apa adanya
             if (recording) stopRecording(false);
             if (memoRecording) stopVoiceMemoRecording();
             flushLivePlayback();
@@ -4008,7 +4021,7 @@
             liveActive = false;
             liveRecovering = false;
             clearLiveReconnectStatus();
-            stopLiveCapture(!noRestore && !wakeMode && autoMode);
+            stopLiveCapture();
             flushLivePlayback();
             stopLiveWatchdog();
             if (wasActive && ws && ws.readyState === WebSocket.OPEN) {

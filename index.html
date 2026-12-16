@@ -1341,7 +1341,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 goStandby();
                 break;
               case "open_url":
@@ -1388,7 +1388,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 openCamera();
                 break;
               case "close_camera":
@@ -1396,7 +1396,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 stopLiveView();
                 closeCamera();
                 break;
@@ -1405,7 +1405,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 takePhotoWithCountdown();
                 break;
               case "record_video":
@@ -1413,11 +1413,11 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startCameraRecording();
                 break;
               case "stop_record":
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir
                 if (cameraRecording) {
                   if (msg.text) {
                     addBubble("nadia", msg.text);
@@ -1434,11 +1434,11 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startVoiceMemoRecording();
                 break;
               case "stop_record_audio":
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir
                 if (memoRecording) {
                   if (msg.text) {
                     addBubble("nadia", msg.text);
@@ -1455,7 +1455,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startLiveView();
                 break;
               case "stop_live_view":
@@ -1463,7 +1463,7 @@
                   addBubble("nadia", msg.text);
                   speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 stopLiveView();
                 break;
               case "request_frame":

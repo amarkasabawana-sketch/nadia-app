@@ -1148,7 +1148,7 @@
           var sock;
           try {
             sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId) +
-              "&tab=" + encodeURIComponent(nadiaTabId));
+              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2");
           } catch (e) {
             onBackendDown();
             return;
@@ -1425,6 +1425,8 @@
                 // baru yang langsung diam lagi harus tetap kena backoff
                 // anti-loop; reset hanya saat model benar-benar merespons.
                 setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
+                if (typeof flushPendingLiveAudio === "function") flushPendingLiveAudio();
+                if (typeof reportMusicState === "function") reportMusicState();
                 refreshControls();
                 break;
               case "live_recovering":
@@ -1622,10 +1624,26 @@
               return;
             }
             try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) {}
-          }, 20000);
+          }, 10000);
         }
         function stopHeartbeat() {
           if (heartbeatTimerId) { clearInterval(heartbeatTimerId); heartbeatTimerId = null; }
+        }
+        // Keepalive dari callback AUDIO (worklet/VAD), bukan hanya
+        // setInterval: timer HP bisa dibekukan/dilambatkan browser
+        // saat musik/iframe YouTube jalan atau layar meredup, dan
+        // proxy memutus soket ~50 dtk tanpa frame (log 2026-12-16:
+        // putus 8x/17 mnt, perintah di celah putus hilang). Callback
+        // audio tidak dibekukan selama mic jalan. Pastikan ada frame
+        // keluar minimal tiap 10 detik apa pun keadaan timernya.
+        var lastWsFrameAt = Date.now();
+        function noteWsFrame() { lastWsFrameAt = Date.now(); }
+        function keepaliveFromAudio() {
+          var now = Date.now();
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          if (now - lastWsFrameAt < 10000) return;
+          lastWsFrameAt = now;
+          try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) {}
         }
         // Status "menyambung ulang" Mode Live HANYA bila belum pulih
         // setelah 6 detik: putus singkat (rollover/diam/GoAway) yang
@@ -2352,6 +2370,7 @@
           }
           var rms = Math.sqrt(sum / data.length);
           if (typeof noteMicLevel === "function") noteMicLevel(rms);
+          if (typeof keepaliveFromAudio === "function") keepaliveFromAudio();
           var now = Date.now();
           var loud = rms > VAD_THRESHOLD;
 
@@ -2546,6 +2565,16 @@
         function musicIsPlaying() {
           try { return Boolean(ytPlayer && ytReady && ytPlayer.getPlayerState() === 1); } catch (e) { return false; }
         }
+        // Lapor ke server musik sedang jalan + ada antrean: server
+        // memakainya supaya ucapan ditujukan ke Nadia di tengah lagu
+        // tidak ditelan [DIAM] dan "cari lagu lain" = lagu berikutnya.
+        function reportMusicState() {
+          try {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "music_state", playing: musicIsPlaying(), queue: ytQueue.length > 0 }));
+            }
+          } catch (e) {}
+        }
         function duckMusicForSpeech() {
           if (!musicIsPlaying() || musicSpeechDucked) return;
           musicSpeechDucked = true; musicDuckedAt = Date.now(); musicQuietSince = 0;
@@ -2648,7 +2677,7 @@
                 events: {
                   onReady: function (e) { ytReady = true; try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
-                    if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); if (typeof claimMediaSession === "function") claimMediaSession((ytQueue[ytIndex] || {}).title || "Musik dari YouTube"); }
+                    if (e.data === 1) { musicWasPlaying = true; reportMusicState(); showBigPlay(false); if (typeof claimMediaSession === "function") claimMediaSession((ytQueue[ytIndex] || {}).title || "Musik dari YouTube"); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
                   },
                   onError: function () {
@@ -2667,6 +2696,7 @@
           });
         }
         function controlDirectMusic(action) {
+          setTimeout(function () { if (typeof reportMusicState === "function") reportMusicState(); }, 300);
           if (!ytPlayer || !ytReady) {
             if (action === "stop") { var p = document.getElementById("musicPanel"); if (p) p.classList.remove("show"); }
             return;
@@ -3554,8 +3584,32 @@
           return out;
         }
 
+        // Buffer perintah saat WS putus: ucapan Chandra di celah
+        // putus-sambung (2-5 dtk) dulu hilang begitu saja. Simpan
+        // chunk PCM terakhir (maks ~8 dtk, hanya yang ada suaranya
+        // + konteksnya) dan putar ke sesi begitu live_ready lagi.
+        var pendingLiveAudio = [];
+        function bufferPendingLiveAudio(b64, rms) {
+          pendingLiveAudio.push({ at: Date.now(), data: b64, rms: rms });
+          if (pendingLiveAudio.length > 80) pendingLiveAudio.splice(0, pendingLiveAudio.length - 80);
+        }
+        function flushPendingLiveAudio() {
+          if (!pendingLiveAudio.length || !ws || ws.readyState !== WebSocket.OPEN) return;
+          var now = Date.now();
+          // Hanya kirim bila ada ucapan nyata di buffer (bukan lirik/
+          // hening panjang) dan masih segar (<15 dtk).
+          var fresh = pendingLiveAudio.filter(function (c) { return now - c.at <= 15000; });
+          pendingLiveAudio = [];
+          var loud = fresh.some(function (c) { return c.rms > 0.02; });
+          if (!loud) return;
+          for (var i = 0; i < fresh.length; i++) {
+            try { ws.send(JSON.stringify({ type: "live_audio", data: fresh[i].data })); } catch (e) { break; }
+          }
+          if (typeof noteWsFrame === "function") noteWsFrame();
+        }
         function sendLivePcm(float32) {
-          if (!liveMode || (!liveActive && !liveRecovering) || !ws || ws.readyState !== WebSocket.OPEN) return;
+          if (!liveMode || (!liveActive && !liveRecovering)) return;
+          if (typeof keepaliveFromAudio === "function") keepaliveFromAudio();
           // Lacak ucapan untuk watchdog: hitung RMS chunk ini; kalau ada
           // suara (bukan hening), catat waktunya — dipakai untuk mendeteksi
           // sesi yang diam padahal pengguna sudah bicara.
@@ -3576,7 +3630,10 @@
           for (var i = 0; i < liveCapBuf.length; i++) { all.set(liveCapBuf[i], off); off += liveCapBuf[i].length; }
           liveCapBuf = []; liveCapLen = 0;
           var pcm = downsampleTo16k(all, liveCtx ? liveCtx.sampleRate : 48000);
-          try { ws.send(JSON.stringify({ type: "live_audio", data: pcm16ToBase64(pcm) })); } catch (e) { /* WS putus */ }
+          var b64 = pcm16ToBase64(pcm);
+          if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(b64, micRms); return; }
+          try { ws.send(JSON.stringify({ type: "live_audio", data: b64 })); if (typeof noteWsFrame === "function") noteWsFrame(); }
+          catch (e) { bufferPendingLiveAudio(b64, micRms); }
         }
 
         function startLiveProcessorFallback(src) {
@@ -3622,7 +3679,7 @@
                 var src = liveCtx.createMediaStreamSource(stream);
                 // AudioWorklet (modern): prosesor kecil di-inline lewat Blob
                 // URL supaya tidak perlu file worklet terpisah.
-                var code = "class N extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('nadia-live-in',N);";
+                var code = "class N extends AudioWorkletProcessor{constructor(){super();this.b=[];this.n=0;}process(i){var c=i[0]&&i[0][0];if(c){this.b.push(c.slice(0));this.n+=c.length;if(this.n>=4800){var o=new Float32Array(this.n);var f=0;for(var k=0;k<this.b.length;k++){o.set(this.b[k],f);f+=this.b[k].length;}this.b=[];this.n=0;this.port.postMessage(o);}}return true;}}registerProcessor('nadia-live-in',N);";
                 var url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
                 liveCtx.audioWorklet.addModule(url).then(function () {
                   if (!liveMode || !liveStream) return;

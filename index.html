@@ -2778,6 +2778,36 @@
           cameraRecBtn.textContent = cameraRecording ? "■ BERHENTI" : "● REKAM";
           cameraRecBtn.style.background = cameraRecording ? "#dc2626" : "";
         }
+        // Tampilkan pratinjau kamera. Atribut autoplay saja tidak cukup di
+        // WebView APK: stream dipasang async sesudah panel tampil, video
+        // tetap pause -> layar hitam walau frame ke Nadia jalan (canvas
+        // tetap bisa membaca). Jadi play() dipanggil eksplisit, dan
+        // diulang saat metadata/canplay + frame berikutnya.
+        function showCameraPreview(stream) {
+          if (!cameraVideo || !stream) return;
+          try { stream.getVideoTracks().forEach(function (t) { t.enabled = true; }); } catch (e) {}
+          cameraVideo.muted = true;
+          cameraVideo.defaultMuted = true;
+          cameraVideo.playsInline = true;
+          cameraVideo.autoplay = true;
+          try {
+            cameraVideo.setAttribute("muted", "");
+            cameraVideo.setAttribute("playsinline", "");
+            cameraVideo.setAttribute("autoplay", "");
+          } catch (e) {}
+          if (cameraVideo.srcObject !== stream) cameraVideo.srcObject = stream;
+          var tryPlay = function () {
+            try {
+              var pr = cameraVideo.play && cameraVideo.play();
+              if (pr && pr.catch) pr.catch(function () {});
+            } catch (e) {}
+          };
+          cameraVideo.onloadedmetadata = tryPlay;
+          cameraVideo.oncanplay = tryPlay;
+          tryPlay();
+          if (typeof window !== "undefined" && window.requestAnimationFrame) window.requestAnimationFrame(tryPlay);
+          setTimeout(tryPlay, 300);
+        }
         function stopCameraStream() {
           if (cameraCountTimer) { clearInterval(cameraCountTimer); cameraCountTimer = null; }
           if (cameraWaitTimer) { clearInterval(cameraWaitTimer); cameraWaitTimer = null; }
@@ -2836,11 +2866,11 @@
             closeCamera();
             return;
           }
-          if (cameraStream) { cameraVideo.srcObject = cameraStream; updateSwitchBtn(); notifyCameraOpen(); startCameraFrameSending(); return; }
+          if (cameraStream) { showCameraPreview(cameraStream); updateSwitchBtn(); notifyCameraOpen(); startCameraFrameSending(); return; }
           navigator.mediaDevices.getUserMedia({ video: true })
             .then(function (stream) {
               cameraStream = stream;
-              cameraVideo.srcObject = stream;
+              showCameraPreview(stream);
               afterCameraStream(stream);
               updateSwitchBtn();
               notifyCameraOpen();
@@ -3005,7 +3035,7 @@
             var done = function (stream) {
               afterCameraStream(stream);
               cameraStream = stream;
-              if (cameraVideo) cameraVideo.srcObject = stream;
+              showCameraPreview(stream);
               cameraSwitching = false;
               updateSwitchBtn();
               addSystem('Kamera ' + targetName + ' tidak tersedia di HP ini.', true);
@@ -3036,7 +3066,7 @@
               afterCameraStream(stream);
               cameraStream = stream;
               if (target.facing && cameraFacingMode !== 'user' && cameraFacingMode !== 'environment') cameraFacingMode = target.facing;
-              if (cameraVideo) cameraVideo.srcObject = stream;
+              showCameraPreview(stream);
               cameraSwitching = false;
               updateSwitchBtn();
             };
@@ -3064,7 +3094,7 @@
               afterCameraStream(stream);
               cameraStream = stream;
               cameraFacingMode = next;
-              if (cameraVideo) cameraVideo.srcObject = stream;
+              showCameraPreview(stream);
               cameraSwitching = false;
               updateSwitchBtn();
             };

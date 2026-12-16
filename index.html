@@ -697,6 +697,7 @@
         var memoTimerId = null;
 
         var currentNadiaBubble = null;
+        var heldDiamToken = ""; // penahan penanda [DIAM] (pertahanan lapis dua)
 
         /* ---------- helpers ---------- */
         function scrollDown() {
@@ -970,15 +971,33 @@
                 break;
               case "token":
                 lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
+                // Penanda [DIAM] tidak boleh pernah tampil: token awal
+                // yang masih bisa jadi penanda ditahan dulu.
                 if (!currentNadiaBubble) {
+                  var heldNext = heldDiamToken + (msg.text || "");
+                  var heldTrim = heldNext.trim().toLowerCase();
+                  if (!heldTrim || "[diam]".indexOf(heldTrim) === 0 || "diam".indexOf(heldTrim) === 0 ||
+                      /^\[?diam\]?[.!…,:;]*$/.test(heldTrim)) {
+                    heldDiamToken = heldNext;
+                    break;
+                  }
+                  heldDiamToken = "";
                   currentNadiaBubble = addBubble("nadia", "");
                   currentNadiaBubble.classList.add("streaming");
+                  currentNadiaBubble.textContent = heldNext.replace(/^\s*\[diam\][.!…,:;]?\s+/i, "");
+                  scrollDown();
+                  break;
                 }
                 currentNadiaBubble.textContent += msg.text || "";
                 scrollDown();
                 break;
               case "reply":
                 lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
+                heldDiamToken = "";
+                if (msg.text && /^\[?\s*diam\s*\]?[.!…,:;]*$/i.test(msg.text.trim())) {
+                  if (currentNadiaBubble) { currentNadiaBubble.remove(); currentNadiaBubble = null; }
+                  break;
+                }
                 if (!currentNadiaBubble) {
                   currentNadiaBubble = addBubble("nadia", "");
                 }

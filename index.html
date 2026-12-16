@@ -804,17 +804,19 @@
               setStatus("Titikmu sudah didapat tapi belum ada konfirmasi dari Nadia — tunggu sebentar, lalu ketuk 📍 lagi.", true);
               addSystem("📍 Titik didapat, tapi Nadia belum mengonfirmasi. Tunggu sebentar lalu ketuk 📍 lagi.", true);
             }
-          }, 8000);
+          }, 12000);
           return true;
         }
         function resendStoredLocation() {
-          // Kirim ulang titik tersimpan (maks. 24 jam) begitu server ready,
-          // diam-diam: ack-nya tidak mengganggu status Mode Live.
+          // Kirim ulang titik tersimpan hanya bila masih segar (maks. 30
+          // menit) begitu server ready, diam-diam: ack-nya tidak
+          // mengganggu status Mode Live. Titik lama tidak boleh dianggap
+          // posisi sekarang.
           if (!lastLocation) return;
-          if (Date.now() - lastLocation.at > 24 * 60 * 60 * 1000) return;
+          if (Date.now() - lastLocation.at > 30 * 60 * 1000) return;
           sendLocationToServer(false);
         }
-        function onLocationAck() {
+        function onLocationAck(msg) {
           var manual = locationAckManual;
           locationAckPending = false;
           locationAckManual = false;
@@ -825,8 +827,25 @@
             setTimeout(function () { btn.classList.remove("sent"); }, 5000);
           }
           if (manual) {
-            setStatus("📍 Lokasi diterima Nadia — sekarang tanya, misalnya 'cari apotek terdekat'.", true);
-            addSystem("📍 Lokasi diterima Nadia. Sekarang tanya saja, misalnya: cari apotek terdekat.");
+            // Tampilkan nama jalan/daerah + akurasi titik yang diterima
+            // Nadia, supaya Chandra bisa memeriksa sendiri benar/tidak.
+            var acc = (msg && isFinite(msg.accuracy) && msg.accuracy > 0)
+              ? Math.round(msg.accuracy) : (lastLocation && lastLocation.accuracy ? Math.round(lastLocation.accuracy) : null);
+            var label = (msg && msg.label) ? String(msg.label) : null;
+            if (lastLocation && label) { lastLocation.label = label; storeLocation(lastLocation); }
+            var text = "📍 Lokasi diterima Nadia";
+            if (label) text += " — sekitar " + label;
+            if (acc) text += " (akurasi ±" + acc + " meter)";
+            text += ".";
+            if (acc && acc > 500) {
+              text += " Titiknya masih sangat kasar — izin lokasi mungkin perkiraan/GPS belum dapat. Coba di luar ruangan, lalu ketuk 📍 lagi.";
+            } else if (acc && acc > 100) {
+              text += " Titiknya masih kasar — coba dekat jendela/di luar ruangan, lalu ketuk 📍 lagi supaya lebih akurat.";
+            } else {
+              text += " Sekarang tanya saja, misalnya: cari apotek terdekat.";
+            }
+            setStatus(text, true);
+            addSystem(text);
           }
         }
 
@@ -1102,7 +1121,7 @@
                 setLiveMode(false);
                 break;
               case "location_ack":
-                onLocationAck();
+                onLocationAck(msg);
                 break;
               case "location_error":
                 locationAckPending = false;
@@ -1672,11 +1691,27 @@
           locationAcquiring = true;
           locBtn.disabled = true;
           setStatus("Mengambil titik lokasimu… tunggu sebentar (GPS bisa perlu beberapa detik).", true);
-          navigator.geolocation.getCurrentPosition(function (pos) {
+          // Ketukan manual harus titik SEGAR dan seakurat mungkin:
+          // watchPosition maximumAge:0 (bukan titik cache), kumpulkan
+          // perbaikan GPS maks. 25 detik, ambil yang akurasinya terkecil.
+          // Selesai lebih awal bila sudah ≤30 meter, atau ≤80 meter
+          // setelah 10 detik — tidak menggantung selamanya.
+          var bestPos = null;
+          var watchId = null;
+          var settled = false;
+          var startedAt = Date.now();
+          var deadlineId = null;
+          function finishLocation(pos) {
+            if (settled) return;
+            settled = true;
+            if (deadlineId) clearTimeout(deadlineId);
+            if (watchId !== null && navigator.geolocation.clearWatch) {
+              try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+            }
             locationAcquiring = false;
             locBtn.disabled = false;
             storeLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude,
-              at: Date.now(), accuracy: pos.coords.accuracy || null });
+              at: pos.timestamp || Date.now(), accuracy: pos.coords.accuracy || null });
             if (sendLocationToServer(true)) {
               setStatus("Titik didapat — mengirim ke Nadia, menunggu konfirmasi…", true);
             } else {
@@ -1686,12 +1721,20 @@
               setStatus("Titik didapat — sambungan sedang kembali, titikmu akan terkirim otomatis ke Nadia.", true);
               addSystem("📍 Titik didapat. Sambungan sedang kembali — titikmu terkirim otomatis begitu terhubung.");
             }
-          }, function (err) {
+          }
+          function failLocation(err) {
+            if (settled) return;
+            if (bestPos) { finishLocation(bestPos); return; }
+            settled = true;
+            if (deadlineId) clearTimeout(deadlineId);
+            if (watchId !== null && navigator.geolocation.clearWatch) {
+              try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+            }
             locationAcquiring = false;
             locBtn.disabled = false;
             var text;
             if (err && err.code === 1) {
-              text = "Izin lokasi ditolak — izinkan lokasi untuk situs ini di pengaturan browser/HP, lalu ketuk 📍 lagi.";
+              text = "Izin lokasi ditolak — izinkan lokasi untuk situs ini di pengaturan browser/HP (pilih lokasi akurat/presisi bila ditanya), lalu ketuk 📍 lagi.";
             } else if (err && err.code === 3) {
               text = "GPS belum dapat titik (kelamaan) — coba lagi di dekat jendela atau di luar ruangan, lalu ketuk 📍 lagi.";
             } else {
@@ -1699,7 +1742,30 @@
             }
             setStatus(text, true);
             addSystem("📍 " + text, true);
-          }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+          }
+          deadlineId = setTimeout(function () {
+            if (bestPos) finishLocation(bestPos);
+            else failLocation({ code: 3 });
+          }, 25000);
+          watchId = navigator.geolocation.watchPosition(function (pos) {
+            if (settled || !pos || !pos.coords) return;
+            var acc = pos.coords.accuracy || Infinity;
+            if (!bestPos || acc < (bestPos.coords.accuracy || Infinity)) {
+              bestPos = pos;
+              if (isFinite(acc)) {
+                setStatus("Mengambil titik lokasimu… akurasi sementara ±" + Math.round(acc) + " meter, tunggu sebentar.", true);
+              }
+            }
+            var elapsed = Date.now() - startedAt;
+            if (acc <= 30 || (bestPos && (bestPos.coords.accuracy || Infinity) <= 80 && elapsed >= 10000)) {
+              finishLocation(bestPos);
+            }
+          }, function (err) {
+            // Izin ditolak: langsung gagal jujur. Error lain: beri
+            // kesempatan sampai deadline bila belum ada titik sama sekali.
+            if (err && err.code === 1) failLocation(err);
+            else if (bestPos) finishLocation(bestPos);
+          }, { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
         });
 
         /* ---------- hands-free mode (Otomatis) ---------- */

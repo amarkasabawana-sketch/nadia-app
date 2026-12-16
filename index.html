@@ -753,6 +753,7 @@
         var healthInFlight = false; // satu health-check saja (anti balapan socket)
         var heartbeatTimerId = null;
         var lastPongAt = 0;
+        var serverBinAudio = false; // server mendukung audio biner (hemat data)
         var liveRecovering = false; // sesi Live server sedang disambung ulang
         var liveGraceTimerId = null; // status reconnect Live hanya bila lama
         var suspendCaptureTimerId = null;
@@ -1270,12 +1271,14 @@
           var sock;
           try {
             sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId) +
-              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2&src=" + nadiaPlatform);
+              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2&src=" + nadiaPlatform + "&bin=1");
           } catch (e) {
             onBackendDown();
             return;
           }
           ws = sock;
+          try { sock.binaryType = "arraybuffer"; } catch (e) {}
+          serverBinAudio = false; // dibuktikan pesan ready server baru
           var gen = ++wsGen;
           var opened = false;
           // Percobaan sambung-ulang cepat: handshake yang menggantung
@@ -1295,6 +1298,17 @@
           };
           sock.onmessage = function (ev) {
             if (gen !== wsGen || ws !== sock) return; // pesan soket lama: abaikan
+            // Audio biner suara Nadia: byte pertama 0x02, sisanya PCM16
+            // 24 kHz persis sama seperti base64 dulu, hanya bungkusnya
+            // 25% lebih ringkas (hemat data, kualitas Kore tidak berubah).
+            if (ev.data instanceof ArrayBuffer) {
+              var binBytes = new Uint8Array(ev.data);
+              if (binBytes.length > 1 && binBytes[0] === 2) {
+                lastPongAt = Date.now(); lastLiveRecv = Date.now(); liveAutoRestarts = 0;
+                enqueueLiveAudio(binBytes.subarray(1));
+              }
+              return;
+            }
             var msg;
             try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (!msg || !msg.type) return;
@@ -1326,6 +1340,7 @@
                 break;
               case "ready":
                 connected = true;
+                serverBinAudio = msg.binAudio === true;
                 noteBackendHealthy(); // server terbukti hidup: spanduk palsu hilang
                 connectedSince = Date.now();
                 // retryAttempt TIDAK direset di sini: putus cepat berulang
@@ -3758,6 +3773,7 @@
         var liveProcNode = null;
         var liveCapBuf = [];               // Float32 terkumpul, menunggu ~100 ms
         var liveCapLen = 0;
+        var liveCapRms = 0, liveCapPeak = 0; // level chunk 100 ms berjalan
         var livePlaybackCtx = null;        // AudioContext putar (buffer 24 kHz)
         var liveStreamDest = null;         // tujuan stream -> elemen <audio> media
         var liveMediaFallback = false;     // true = kembali ke ctx.destination
@@ -3814,6 +3830,29 @@
           }
           return btoa(bin);
         }
+        function pcm16ToBytes(pcm) {
+          return new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.length * 2);
+        }
+        function bytesToBase64(bytes) {
+          var bin = "";
+          for (var i = 0; i < bytes.length; i += 8192) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+          }
+          return btoa(bin);
+        }
+        // Kirim satu chunk mic Live: biner (0x01 + PCM) bila server
+        // membuktikan mendukungnya di pesan ready, selain itu JSON
+        // base64 seperti semula (server lama tetap bisa menerima).
+        function sendLiveChunk(bytes) {
+          if (serverBinAudio) {
+            var frame = new Uint8Array(bytes.length + 1);
+            frame[0] = 1; frame.set(bytes, 1);
+            ws.send(frame.buffer);
+          } else {
+            ws.send(JSON.stringify({ type: "live_audio", data: bytesToBase64(bytes) }));
+          }
+          if (typeof noteWsFrame === "function") noteWsFrame();
+        }
         function base64ToFloat32(b64) {
           var bin = atob(b64);
           var n = Math.floor(bin.length / 2);
@@ -3838,8 +3877,8 @@
         // ucapan keras pertama sampai 0,5 dtk sesudah yang terakhir,
         // supaya model tidak menerima 20 dtk hening/lirik basi.
         var pendingLiveAudio = [];
-        function bufferPendingLiveAudio(b64, rms) {
-          pendingLiveAudio.push({ at: Date.now(), data: b64, rms: rms });
+        function bufferPendingLiveAudio(bytes, rms) {
+          pendingLiveAudio.push({ at: Date.now(), data: bytes, rms: rms });
           if (pendingLiveAudio.length > 200) pendingLiveAudio.splice(0, pendingLiveAudio.length - 200);
         }
         function flushPendingLiveAudio() {
@@ -3855,9 +3894,34 @@
           var start = Math.max(0, firstLoud - 5);
           var end = Math.min(fresh.length - 1, lastLoud + 5);
           for (var i = start; i <= end; i++) {
-            try { ws.send(JSON.stringify({ type: "live_audio", data: fresh[i].data })); } catch (e) { break; }
+            try { sendLiveChunk(fresh[i].data); } catch (e) { break; }
           }
           if (typeof noteWsFrame === "function") noteWsFrame();
+        }
+        // Hemat data (2026-12-17): diam TIDAK dikirim. Mic dulu
+        // mengirim PCM+base64 154 MB/jam terus-menerus walau hening
+        // total, membuat wifi rumah lemot untuk perangkat lain.
+        // Sekarang chunk hening ditahan di HP; begitu Chandra bicara,
+        // awalan ~0,5 dtk yang ditahan ikut dikirim supaya kata
+        // pertama tidak hilang, dan sesudah bicara kiriman lanjut
+        // 1,5 dtk (ekor hening > silenceDurationMs 600 Gemini supaya
+        // giliran benar-benar selesai) baru gerbang menutup lagi.
+        // Musik jalan = mic menangkap musik keras, gerbang tetap
+        // terbuka, perintah di tengah lagu tetap terkirim realtime.
+        // Barge-in lokal tidak berubah (deteksi di HP sebelum gerbang).
+        // Sesi Live tidak butuh aliran hening: rollover diam 100 dtk
+        // di server memang sudah jalan walau audio mengalir (aktivitas
+        // hanya dihitung dari ucapan keras), dan ping 10 dtk menjaga
+        // soket aplikasi-server tetap hidup.
+        var liveGateOpen = false;
+        var liveGateHangUntil = 0;
+        var livePreRoll = []; // maks 5 chunk hening terakhir (0,5 dtk)
+        function liveGateDecision(rms, peak, now) {
+          var speech = rms > 0.008 || peak > 0.04;
+          if (speech) { liveGateOpen = true; liveGateHangUntil = now + 1500; return "send"; }
+          if (liveGateOpen && now < liveGateHangUntil) return "send";
+          liveGateOpen = false;
+          return "hold";
         }
         function sendLivePcm(float32) {
           if (!liveMode || (!liveActive && !liveRecovering)) return;
@@ -3865,8 +3929,8 @@
           // Lacak ucapan untuk watchdog: hitung RMS chunk ini; kalau ada
           // suara (bukan hening), catat waktunya — dipakai untuk mendeteksi
           // sesi yang diam padahal pengguna sudah bicara.
-          var sumSq = 0, rmsN = 0;
-          for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; }
+          var sumSq = 0, rmsN = 0, micPeak = 0;
+          for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; var av = Math.abs(float32[ri]); if (av > micPeak) micPeak = av; }
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           if (micRms > 0.015) lastLiveMicSpeech = Date.now();
           // Barge-in lokal: Chandra bicara keras selagi suara Nadia
@@ -3881,6 +3945,8 @@
           } else if (micRms <= 0.09) liveBargeChunks = 0;
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
+          if (micRms > liveCapRms) liveCapRms = micRms;
+          if (micPeak > liveCapPeak) liveCapPeak = micPeak;
           // Kumpulkan ~100 ms seperti semula:
           liveCapBuf.push(float32);
           liveCapLen += float32.length;
@@ -3890,11 +3956,23 @@
           var off = 0;
           for (var i = 0; i < liveCapBuf.length; i++) { all.set(liveCapBuf[i], off); off += liveCapBuf[i].length; }
           liveCapBuf = []; liveCapLen = 0;
+          var chunkRms = liveCapRms, chunkPeak = liveCapPeak;
+          liveCapRms = 0; liveCapPeak = 0;
           var pcm = downsampleTo16k(all, liveCtx ? liveCtx.sampleRate : 48000);
-          var b64 = pcm16ToBase64(pcm);
-          if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(b64, micRms); return; }
-          try { ws.send(JSON.stringify({ type: "live_audio", data: b64 })); if (typeof noteWsFrame === "function") noteWsFrame(); }
-          catch (e) { bufferPendingLiveAudio(b64, micRms); }
+          var bytes = pcm16ToBytes(pcm).slice();
+          if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(bytes, chunkRms); return; }
+          // Gerbang hemat data: hening ditahan (jadi awalan 0,5 dtk),
+          // ucapan membuka gerbang dan awalan ikut dikirim dulu.
+          if (liveGateDecision(chunkRms, chunkPeak, Date.now()) === "hold") {
+            livePreRoll.push(bytes);
+            if (livePreRoll.length > 5) livePreRoll.splice(0, livePreRoll.length - 5);
+            return;
+          }
+          try {
+            for (var pi = 0; pi < livePreRoll.length; pi++) sendLiveChunk(livePreRoll[pi]);
+            livePreRoll = [];
+            sendLiveChunk(bytes);
+          } catch (e) { bufferPendingLiveAudio(bytes, chunkRms); }
         }
 
 
@@ -4054,7 +4132,8 @@
           if (liveProcNode) { try { liveProcNode.disconnect(); liveProcNode.onaudioprocess = null; } catch (e) {} liveProcNode = null; }
           if (liveCtx) { try { liveCtx.close(); } catch (e) {} liveCtx = null; }
           liveStream = null; // jeda pemrosesan saja; stream bersama TIDAK dimatikan
-          liveCapBuf = []; liveCapLen = 0;
+          liveCapBuf = []; liveCapLen = 0; liveCapRms = 0; liveCapPeak = 0;
+          liveGateOpen = false; liveGateHangUntil = 0; livePreRoll = [];
         }
 
         function ensureLiveMediaPlaying() {
@@ -4109,14 +4188,25 @@
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
         }
-        function enqueueLiveAudio(b64) {
+        function enqueueLiveAudio(data) {
           if (typeof duckMusicForNadia === "function") duckMusicForNadia();
           if (muted) return;
           var ctx = livePlaybackContext();
           if (!ctx) return;
           ensureLiveMediaPlaying();
           var f32;
-          try { f32 = base64ToFloat32(b64); } catch (e) { return; }
+          try {
+            if (typeof data === "string") f32 = base64ToFloat32(data);
+            else {
+              var n = Math.floor(data.length / 2);
+              f32 = new Float32Array(n);
+              for (var i = 0; i < n; i++) {
+                var v = data[i * 2] | (data[i * 2 + 1] << 8);
+                if (v >= 32768) v -= 65536;
+                f32[i] = v / 32768;
+              }
+            }
+          } catch (e) { return; }
           if (!f32.length) return;
           livePlayQueue.push(f32);
           if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);

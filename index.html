@@ -427,6 +427,15 @@
         margin-top: 1px;
         line-height: 1.4;
       }
+      .volume-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 2px 10px;
+        font-size: 18px;
+      }
+      .volume-row input[type="range"] { flex: 1 1 auto; min-width: 0; height: 36px; accent-color: var(--accent-deep); }
+      #volumeLabel { flex: 0 0 52px; text-align: right; font-size: 14px; font-weight: 700; }
       .switch {
         flex: 0 0 auto;
         width: 56px; height: 32px;
@@ -577,6 +586,12 @@
           <span class="knob"></span>
         </button>
       </div>
+      <div class="volume-row">
+        <span aria-hidden="true">🔈</span>
+        <input id="volumeSlider" type="range" min="0" max="150" step="5" value="100" aria-label="Volume suara Nadia dan musik" />
+        <span aria-hidden="true">🔊</span>
+        <span id="volumeLabel">100%</span>
+      </div>
       <div class="mic-row">
         <button id="micBtn" type="button" disabled aria-label="Mulai bicara">
           <svg id="micIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -611,7 +626,7 @@
 
         var HEALTH_URL = "https://nadia.prod.page/health";
         var WS_URL = "wss://nadia.prod.page/voice";
-        var RETRY_INTERVAL_MS = 5000;
+        var RETRY_INTERVAL_MS = 15000; // batas atas backoff reconnect
         var RETRY_MAX_MS = 120000;
 
         var chat = document.getElementById("chat");
@@ -796,6 +811,40 @@
           } catch (e) { /* ignore malformed audio */ }
         }
 
+        /* ---------- Volume (geser 🔈—🔊, 0–150%, tersimpan) ----------
+           Satu volume untuk semua suara Nadia + musik, berlaku seketika
+           walau sedang bicara/bermusik. Boost di atas 100% hanya bisa di
+           Mode Live (GainNode + kompresor anti-pecah); pemutar TTS biasa,
+           suara lokal HP, dan YouTube mentok 100% (batas platform).
+           Terpisah dari tombol bisu: volume 0 bukan bisu dan sebaliknya. */
+        var volumeSlider = document.getElementById("volumeSlider");
+        var volumeLabel = document.getElementById("volumeLabel");
+        var nadiaVolume = 1; // 0..1.5
+        try {
+          var savedVol = parseFloat(localStorage.getItem("nadiaVolume"));
+          if (isFinite(savedVol)) nadiaVolume = Math.min(1.5, Math.max(0, savedVol));
+        } catch (e) {}
+        var liveGainNode = null; // GainNode putar Live (dibuat bersama konteksnya)
+        function applyVolume() {
+          var pct = Math.round(nadiaVolume * 100);
+          if (volumeSlider) volumeSlider.value = String(pct);
+          if (volumeLabel) volumeLabel.textContent = pct + "%";
+          try { player.volume = Math.min(1, nadiaVolume); } catch (e) {}
+          try {
+            if (liveGainNode && livePlaybackCtx) {
+              if (liveGainNode.gain.setTargetAtTime) liveGainNode.gain.setTargetAtTime(nadiaVolume, livePlaybackCtx.currentTime, 0.03);
+              else liveGainNode.gain.value = nadiaVolume;
+            }
+          } catch (e) {}
+          try { if (typeof ytPlayer !== "undefined" && ytPlayer && ytReady) ytPlayer.setVolume(Math.min(100, pct)); } catch (e) {}
+        }
+        if (volumeSlider) volumeSlider.addEventListener("input", function () {
+          nadiaVolume = Math.min(1.5, Math.max(0, (parseFloat(volumeSlider.value) || 0) / 100));
+          try { localStorage.setItem("nadiaVolume", String(nadiaVolume)); } catch (e) {}
+          applyVolume();
+        });
+        applyVolume();
+
         muteBtn.addEventListener("click", function () {
           muted = !muted;
           muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
@@ -829,6 +878,19 @@
           nadiaClientId = "nadia-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
           try { localStorage.setItem("nadiaClientId", nadiaClientId); } catch (e) {}
         }
+        // Id per TAB (sessionStorage: awet saat refresh tab ini, beda di
+        // tab lain): server memakainya supaya tab Nadia lain yang masih
+        // terbuka tidak saling merebut sesi Live (loop menyambungkan).
+        var nadiaTabId = "";
+        try { nadiaTabId = sessionStorage.getItem("nadiaTabId") || ""; } catch (e) {}
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(nadiaTabId)) {
+          nadiaTabId = "tab-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+          try { sessionStorage.setItem("nadiaTabId", nadiaTabId); } catch (e) {}
+        }
+        var wsGen = 0;           // generasi soket: handler soket lama diabaikan
+        var connectedSince = 0;  // kapan ready terakhir (deteksi putus cepat berulang)
+        var liveElsewhere = false; // sesi Live dipegang tab lain: tab ini siaga
+        var liveClaimNext = false; // live_start berikut = ambil alih (foreground/ketukan)
         /* ---------- lokasi (titik 📍) ----------
            Titik terakhir disimpan di HP (localStorage) dan dikirim ulang
            otomatis setiap WS (re)connect/ready, jadi putus sambungan /
@@ -924,24 +986,31 @@
             try { ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.onopen = null; ws.close(); } catch (e) {}
             ws = null;
           }
+          var sock;
           try {
-            ws = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId));
+            sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId) +
+              "&tab=" + encodeURIComponent(nadiaTabId));
           } catch (e) {
             onBackendDown();
             return;
           }
+          ws = sock;
+          var gen = ++wsGen;
           var opened = false;
           var openTimeout = setTimeout(function () {
-            if (!opened) { try { ws.close(); } catch (e) {} onBackendDown(); }
+            if (gen !== wsGen || ws !== sock) return; // soket lama: abaikan
+            if (!opened) { try { sock.close(); } catch (e) {} onBackendDown(); }
           }, 10000);
 
-          ws.onopen = function () {
+          sock.onopen = function () {
+            if (gen !== wsGen || ws !== sock) return;
             opened = true;
             clearTimeout(openTimeout);
             setConn("on", "Terhubung");
             setStatus("Menghubungkan…", false);
           };
-          ws.onmessage = function (ev) {
+          sock.onmessage = function (ev) {
+            if (gen !== wsGen || ws !== sock) return; // pesan soket lama: abaikan
             var msg;
             try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (!msg || !msg.type) return;
@@ -951,7 +1020,10 @@
                 break;
               case "ready":
                 connected = true;
-                retryAttempt = 0;
+                connectedSince = Date.now();
+                // retryAttempt TIDAK direset di sini: putus cepat berulang
+                // harus makin jarang (backoff), reset hanya setelah
+                // sambungan terbukti stabil (lihat onclose).
                 startHeartbeat();
                 resendStoredLocation();
                 clearOfflineGrace();
@@ -1162,6 +1234,7 @@
                 flushLivePlayback();
                 break;
               case "live_ready":
+                liveElsewhere = false;
                 liveActive = true;
                 liveRecovering = false;
                 clearLiveReconnectStatus();
@@ -1211,6 +1284,20 @@
                 addSystem(msg.message || "Mode Live gagal dimulai.", true);
                 setLiveMode(false);
                 break;
+              case "live_elsewhere":
+                // Sesi Live dipegang tab Nadia lain: tab ini siaga diam,
+                // tidak merebut, tidak menyambung ulang. Begitu tab ini
+                // dibuka lagi ke depan, Live diambil alih (claim).
+                liveElsewhere = true;
+                liveActive = false;
+                liveRecovering = false;
+                clearLiveReconnectStatus();
+                stopLiveCapture();
+                stopLiveWatchdog();
+                flushLivePlayback();
+                setStatus("Mode Live aktif di tab lain — buka tab itu, atau tutup tab ini.", true);
+                refreshControls();
+                break;
               case "notes_schedule_sync":
                 renderNotesSchedule(msg.data || {});
                 break;
@@ -1251,9 +1338,28 @@
                 break;
             }
           };
-          ws.onclose = function () {
+          sock.onclose = function (ev) {
+            if (gen !== wsGen || ws !== sock) return; // soket lama: jangan picu reconnect
             clearTimeout(openTimeout);
+            if (ev && ev.code === 4001) {
+              // Digantikan soket tab yang sama: berhenti menyambung
+              // ulang (ini yang dulu jadi loop), siaga sebagai tab lain.
+              connected = false;
+              liveElsewhere = true;
+              liveActive = false;
+              stopHeartbeat();
+              stopLiveCapture();
+              stopLiveWatchdog();
+              setConn("off", "Tab lain aktif");
+              setStatus("Nadia sudah terbuka di tab lain — gunakan tab itu.", true);
+              refreshControls();
+              return;
+            }
             var wasConnected = connected;
+            var stableMs = connectedSince ? (Date.now() - connectedSince) : 0;
+            connectedSince = 0;
+            if (stableMs > 60000) retryAttempt = 0; // sambungan sempat stabil: backoff mulai lagi
+            else if (wasConnected) retryAttempt = Math.max(retryAttempt, 1); // putus cepat: jangan langsung lagi
             connected = false;
             stopHeartbeat();
             busy = false;
@@ -1278,13 +1384,13 @@
               // semula selama masa tenggang; scheduleOfflineBanner baru
               // mengubahnya bila belum kembali setelah 10 detik.
               scheduleOfflineBanner();
-              startRetryLoop(true);
+              startRetryLoop(true, stableMs <= 60000);
             } else {
               onBackendDown();
             }
           };
-          ws.onerror = function () {
-            try { ws.close(); } catch (e) {}
+          sock.onerror = function () {
+            try { sock.close(); } catch (e) {}
           };
         }
 
@@ -1301,12 +1407,21 @@
         // soket setengah-mati (tidak ada pong >75 detik -> tutup, biar
         // sambung ulang bersih). Timer background HP bisa melambat,
         // jadi ambangnya longgar.
+        var lastHeartbeatTick = 0;
         function startHeartbeat() {
           stopHeartbeat();
           lastPongAt = Date.now();
+          lastHeartbeatTick = Date.now();
           heartbeatTimerId = setInterval(function () {
             if (!ws || ws.readyState !== WebSocket.OPEN) return;
-            if (lastPongAt && Date.now() - lastPongAt > 75000) {
+            var now = Date.now();
+            // Timer dibekukan browser saat background/layar mati: jeda
+            // tick yang jauh lebih lama dari interval BUKAN bukti soket
+            // mati. Dulu ini menutup soket sehat begitu tab bangun ->
+            // loop menyambungkan terus. Beri kesempatan pong dulu.
+            if (now - lastHeartbeatTick > 40000) lastPongAt = now;
+            lastHeartbeatTick = now;
+            if (lastPongAt && now - lastPongAt > 180000) {
               try { ws.close(); } catch (e) {}
               return;
             }
@@ -1386,9 +1501,8 @@
           // Percobaan pertama SEGERA (dulu menunggu 5 detik penuh —
           // itu yang membuat reconnect terasa lama/sering terlihat),
           // lalu backoff 1/2/5/10 detik dibatasi RETRY_INTERVAL_MS.
-          var backoff = [0, 1000, 2000, 5000, 10000];
+          var backoff = [0, 2000, 5000, 10000, 15000];
           var delay = Math.min(RETRY_INTERVAL_MS, backoff[Math.min(retryAttempt, backoff.length - 1)]);
-          if (retryAttempt === 0) delay = 0;
           retryAttempt++;
           retryTimerId = setTimeout(function () {
             retryTimerId = null;
@@ -1400,7 +1514,7 @@
             attemptHealthCheck();
           }, delay);
         }
-        function startRetryLoop(quiet) {
+        function startRetryLoop(quiet, preserveBackoff) {
           connected = false;
           busy = false;
           stopAutoMic();
@@ -1416,8 +1530,8 @@
             return;
           }
           retryLoopActive = true;
-          retryStartedAt = Date.now();
-          retryAttempt = 0;
+          if (!preserveBackoff) { retryStartedAt = Date.now(); retryAttempt = 0; }
+          else if (!retryStartedAt) retryStartedAt = Date.now();
           if (!quiet) {
             setConn("off", "Mencoba lagi…");
             setStatus("Mencoba menghubungkan lagi…", false);
@@ -1487,6 +1601,7 @@
           clearRetryTimer();
           retryLoopActive = false;
           retryStartedAt = 0;
+          retryAttempt = 0; // ketukan manual: coba segera lagi
           banner.classList.remove("show");
           retryBtn.style.display = "none";
           setConn("off", "Memeriksa…");
@@ -2162,6 +2277,7 @@
             if (!("speechSynthesis" in window)) return;
             var u = new SpeechSynthesisUtterance(text);
             u.lang = "id-ID";
+            u.volume = Math.min(1, nadiaVolume);
             window.speechSynthesis.speak(u);
           } catch (e) { /* diam saja kalau tidak bisa bicara */ }
         }
@@ -2254,7 +2370,7 @@
           if (title) title.textContent = "🎵 " + (v.title || "Musik dari YouTube");
           showBigPlay(false);
           if (ytPlayer && ytReady) {
-            try { ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
+            try { ytPlayer.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
             armMusicAutoplayCheck();
           }
         }
@@ -2280,7 +2396,7 @@
                 videoId: ytQueue[0].videoId,
                 playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
                 events: {
-                  onReady: function (e) { ytReady = true; try { e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
+                  onReady: function (e) { ytReady = true; try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
                     if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
@@ -3287,6 +3403,13 @@
             var AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return null;
             livePlaybackCtx = new AC({ sampleRate: 24000 });
+            // Rantai volume Live: sumber -> gain (slider, s/d 150%) ->
+            // kompresor (jaga boost tidak pecah) -> speaker.
+            liveGainNode = livePlaybackCtx.createGain();
+            liveGainNode.gain.value = nadiaVolume;
+            var liveComp = livePlaybackCtx.createDynamicsCompressor();
+            liveGainNode.connect(liveComp);
+            liveComp.connect(livePlaybackCtx.destination);
             if (livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           } catch (e) { livePlaybackCtx = null; }
           return livePlaybackCtx;
@@ -3315,7 +3438,7 @@
             buf.getChannelData(0).set(chunk);
             var src = ctx.createBufferSource();
             src.buffer = buf;
-            src.connect(ctx.destination);
+            src.connect(liveGainNode || ctx.destination);
             try { src.start(livePlayTime); } catch (e) { continue; }
             livePlaySources.push(src);
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
@@ -3361,6 +3484,13 @@
           hintText.textContent = on ? HINT_LIVE : (wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
           if (on) {
             awake = true;
+            if (liveElsewhere && !liveClaimNext) {
+              // Tab lain memegang Live: jangan buka mic / live_start
+              // dari tab ini (itu yang membuat tab saling merebut).
+              setStatus("Mode Live aktif di tab lain — buka tab itu, atau tutup tab ini.", true);
+              refreshControls();
+              return;
+            }
             if (!connected) { addSystem("Belum terhubung — Mode Live akan menyala setelah tersambung.", false); return; }
             // Satu mic: matikan pendengar lain (wake-word + VAD + rekam manual).
             stopWakeListening();
@@ -3376,8 +3506,12 @@
             // onMicOk) — jangan buka sesi server yang tidak bisa diisi
             // suara. Kalau browser tidak punya mic sama sekali,
             // startLiveCapture mengembalikan false: matikan saklar lagi.
+            var claimLive = liveClaimNext;
+            liveClaimNext = false;
             var micOk = startLiveCapture(function () {
-              if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_start" }));
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "live_start", claim: claimLive }));
+              }
             });
             if (micOk === false) {
               // Browser tanpa akses mic: saklar tetap nyala untuk dicoba
@@ -3470,7 +3604,7 @@
         // masih nyala (mis. server versi lama menyerah) — nyalakan lagi
         // sendiri setelah jeda, tanpa toggling.
         function scheduleLiveRetry() {
-          if (!liveMode || liveRetryTimer) return;
+          if (!liveMode || liveRetryTimer || liveElsewhere) return;
           liveRetryTimer = setTimeout(function () {
             liveRetryTimer = null;
             if (liveMode && connected && !liveActive && !memoRecording && !cameraRecording) setLiveMode(true);
@@ -3510,6 +3644,7 @@
 
         if (liveToggle) {
           liveToggle.addEventListener("click", function () {
+            if (!liveMode) liveClaimNext = true; // ketukan pemilik: ambil alih dari tab lain
             setLiveMode(!liveMode);
           });
         }
@@ -3523,7 +3658,13 @@
           if (liveCtx && liveCtx.state === "suspended") liveCtx.resume();
           if (livePlaybackCtx && livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
           if (connected && ws && ws.readyState === WebSocket.OPEN) {
+            lastPongAt = Date.now(); // baru bangun dari background: jangan vonis soket mati
             try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) {}
+            if (liveMode && liveElsewhere && !liveActive) {
+              liveElsewhere = false;
+              liveClaimNext = true; // tab ini yang dipakai sekarang: ambil alih Live
+              setLiveMode(true);
+            }
           } else if (!connected && !retryLoopActive) {
             checkAndConnect();
           }

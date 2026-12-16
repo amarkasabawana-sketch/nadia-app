@@ -454,6 +454,26 @@
         .banner { max-width: 608px; margin-left: auto; margin-right: auto; width: calc(100% - 32px); }
         .msg { max-width: 75%; }
       }
+
+      .quick-row { display:flex; gap:8px; margin:10px 0 0; }
+      .quick-row button { flex:1; padding:10px 6px; border-radius:12px; border:1px solid #334155; background:#1e293b; color:#e2e8f0; font-weight:700; font-size:14px; }
+      .ns-panel { display:none; margin:10px 0 0; padding:12px; border-radius:14px; background:#111827; border:1px solid #334155; }
+      .ns-panel.show { display:block; }
+      .ns-panel h3 { margin:0 0 8px; font-size:15px; }
+      .ns-item { display:flex; gap:8px; align-items:flex-start; padding:8px 0; border-top:1px solid #1f2937; }
+      .ns-item .txt { flex:1; font-size:14px; line-height:1.4; }
+      .ns-item .when { display:block; color:#94a3b8; font-size:12px; }
+      .ns-item button { border:0; border-radius:8px; padding:6px 10px; background:#7f1d1d; color:#fff; font-weight:700; }
+      .ns-empty { color:#94a3b8; font-size:14px; }
+      .music-panel { display:none; margin:10px 0 0; padding:12px; border-radius:14px; background:#111827; border:1px solid #334155; }
+      .music-panel.show { display:block; }
+      .music-title { font-weight:700; font-size:14px; margin:0 0 8px; }
+      #ytPlayerWrap { width:100%; aspect-ratio:16/9; background:#000; border-radius:10px; overflow:hidden; }
+      #ytPlayerWrap iframe { width:100%; height:100%; border:0; }
+      .music-btns { display:flex; gap:8px; margin-top:10px; }
+      .music-btns button { flex:1; padding:11px 4px; border-radius:12px; border:0; background:#0ea5e9; color:#fff; font-weight:800; font-size:14px; }
+      .music-btns button.secondary { background:#334155; }
+      #musicBigPlay { display:none; width:100%; margin-top:10px; padding:16px; border-radius:14px; border:0; background:#dc2626; color:#fff; font-weight:900; font-size:18px; }
     </style>
   </head>
   <body>
@@ -501,6 +521,17 @@
         <button type="button" id="cameraRecBtn">● REKAM</button>
         <button type="button" id="cameraSwitchBtn">🔄 GANTI</button>
         <button type="button" class="secondary" id="cameraCloseBtn">Tutup</button>
+      </div>
+    </div>
+
+    <div class="music-panel" id="musicPanel" aria-hidden="true">
+      <p class="music-title" id="musicTitle">🎵 Musik</p>
+      <div id="ytPlayerWrap"></div>
+      <button type="button" id="musicBigPlay">▶ Putar</button>
+      <div class="music-btns">
+        <button type="button" id="musicPauseBtn">⏸ Jeda</button>
+        <button type="button" id="musicNextBtn">⏭ Berikutnya</button>
+        <button type="button" class="secondary" id="musicStopBtn">⏹ Berhenti</button>
       </div>
     </div>
 
@@ -562,6 +593,13 @@
         <button id="locBtn" type="button" aria-label="Kirim lokasiku ke Nadia" title="Kirim lokasiku">📍</button>
         <button id="sendBtn" type="submit" disabled>Kirim</button>
       </form>
+      <div class="quick-row">
+        <button type="button" id="scheduleBtn">📅 Jadwal</button>
+        <button type="button" id="notesBtn">📝 Catatan</button>
+        <button type="button" id="notifBtn">🔔 Pengingat</button>
+      </div>
+      <div class="ns-panel" id="schedulePanel"><h3>📅 Jadwal &amp; Pengingat</h3><div id="scheduleList"></div></div>
+      <div class="ns-panel" id="notesPanel"><h3>📝 Catatan</h3><div id="notesList"></div></div>
       <p class="hint" id="hintText">Bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' / 'lanjut nanti' untuk berhenti.</p>
     </div>
 
@@ -617,6 +655,13 @@
         var retryTimerId = null;
         var retryLoopActive = false;
         var retryStartedAt = 0;
+        var retryAttempt = 0;      // percobaan sambung ulang berurutan (backoff)
+        var healthInFlight = false; // satu health-check saja (anti balapan socket)
+        var heartbeatTimerId = null;
+        var lastPongAt = 0;
+        var liveRecovering = false; // sesi Live server sedang disambung ulang
+        var liveGraceTimerId = null; // status reconnect Live hanya bila lama
+        var suspendCaptureTimerId = null;
         // Masa tenggang putus singkat: spanduk offline + tombol Coba Lagi
         // BARU muncul kalau koneksi belum kembali setelah 10 detik.
         // Putus singkat (batas sesi ~10 menit / jeda jaringan) biasanya
@@ -739,6 +784,7 @@
           playNextAudio();
         });
         function enqueueAudio(base64) {
+          if (typeof duckMusicForNadia === "function") duckMusicForNadia();
           try {
             var bin = atob(base64);
             var bytes = new Uint8Array(bin.length);
@@ -766,6 +812,22 @@
 
 
         /* ---------- WebSocket ---------- */
+        var retryAttempt = 0;
+        var healthInFlight = false;
+        var heartbeatTimerId = null;
+        var lastPongAt = 0;
+        var liveRecovering = false;
+        var liveGraceTimerId = null;
+        var suspendCaptureTimerId = null;
+        // Client-id persisten: server menahan sesi Live 60 detik saat WS
+        // putus dan memasangnya lagi ke WS baru dengan id yang sama,
+        // jadi putus singkat tidak memulai sesi Live dari nol.
+        var nadiaClientId = "";
+        try { nadiaClientId = localStorage.getItem("nadiaClientId") || ""; } catch (e) {}
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(nadiaClientId)) {
+          nadiaClientId = "nadia-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+          try { localStorage.setItem("nadiaClientId", nadiaClientId); } catch (e) {}
+        }
         /* ---------- lokasi (titik 📍) ----------
            Titik terakhir disimpan di HP (localStorage) dan dikirim ulang
            otomatis setiap WS (re)connect/ready, jadi putus sambungan /
@@ -856,12 +918,13 @@
           // sambung sebelumnya) ditutup diam-diam — handler-nya dimatikan
           // dulu supaya penutupannya tidak memicu logika putus / spanduk.
           if (ws && connected && ws.readyState === WebSocket.OPEN) return;
+          if (ws && ws.readyState === WebSocket.CONNECTING) return; // satu socket saja
           if (ws) {
             try { ws.onclose = null; ws.onerror = null; ws.onmessage = null; ws.onopen = null; ws.close(); } catch (e) {}
             ws = null;
           }
           try {
-            ws = new WebSocket(WS_URL);
+            ws = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId));
           } catch (e) {
             onBackendDown();
             return;
@@ -882,8 +945,13 @@
             try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (!msg || !msg.type) return;
             switch (msg.type) {
+              case "pong":
+                lastPongAt = Date.now();
+                break;
               case "ready":
                 connected = true;
+                retryAttempt = 0;
+                startHeartbeat();
                 resendStoredLocation();
                 clearOfflineGrace();
                 banner.classList.remove("show");
@@ -1076,6 +1144,8 @@
                 break;
               case "live_ready":
                 liveActive = true;
+                liveRecovering = false;
+                clearLiveReconnectStatus();
                 lastLiveRecv = Date.now();
                 liveSessionSince = Date.now();
                 liveAutoRestarts = 0; // sesi sehat lagi — anggaran restart direset
@@ -1088,7 +1158,8 @@
                 // tetap jalan, tidak ada toggling. Begitu live_ready
                 // datang, percakapan kembali Live + suara Kore sendiri.
                 liveActive = false;
-                setStatus("Mode Live terputus — menyambung ulang sendiri…", true);
+                liveRecovering = true; // mic tetap mengirim; server membuffer
+                showLiveReconnectStatusSoon();
                 refreshControls();
                 break;
               case "live_closed":
@@ -1105,7 +1176,8 @@
                   // Server baru tidak pernah menyerah begini; kalau pesan
                   // ini tetap datang, coba nyalakan lagi sendiri.
                   if (liveMode) {
-                    setStatus("Mode Live terputus — menyambung ulang sendiri…", true);
+                    liveRecovering = true;
+                    showLiveReconnectStatusSoon();
                     scheduleLiveRetry();
                   }
                 } else if (liveMode) {
@@ -1119,6 +1191,29 @@
                 liveActive = false;
                 addSystem(msg.message || "Mode Live gagal dimulai.", true);
                 setLiveMode(false);
+                break;
+              case "notes_schedule_sync":
+                renderNotesSchedule(msg.data || {});
+                break;
+              case "reminder_due":
+                if (msg.text) {
+                  addBubble("nadia", "⏰ " + msg.text);
+                  if (msg.speak) speakLocal(msg.text);
+                  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+                  try {
+                    if ("Notification" in window && Notification.permission === "granted") {
+                      new Notification("Nadia — Pengingat", { body: msg.text });
+                    }
+                  } catch (e) {}
+                }
+                break;
+              case "play_music":
+                if (msg.text) addBubble("nadia", "🎵 " + msg.text);
+                currentNadiaBubble = null;
+                startDirectMusic(msg.query || "", msg.videos || []);
+                break;
+              case "music_control":
+                controlDirectMusic(msg.action || "");
                 break;
               case "location_ack":
                 onLocationAck(msg);
@@ -1141,6 +1236,7 @@
             clearTimeout(openTimeout);
             var wasConnected = connected;
             connected = false;
+            stopHeartbeat();
             busy = false;
             if (liveMode) suspendLiveMode(); // saklar TETAP nyala — ready nanti menghidupkan Live lagi sendiri
             stopLiveView();
@@ -1159,8 +1255,9 @@
               clearRetryTimer();
               retryBtn.style.display = "none";
               banner.classList.remove("show");
-              setConn("off", "Menyambung ulang…");
-              setStatus("Menyambung ulang…", false);
+              // Putus singkat tidak terlihat: pill/status tetap seperti
+              // semula selama masa tenggang; scheduleOfflineBanner baru
+              // mengubahnya bila belum kembali setelah 10 detik.
               scheduleOfflineBanner();
               startRetryLoop(true);
             } else {
@@ -1179,6 +1276,41 @@
           if (offlineGraceTimerId) { clearTimeout(offlineGraceTimerId); offlineGraceTimerId = null; }
           retryQuiet = false;
           offlineShown = false;
+        }
+        // Heartbeat aplikasi->server tiap 20 detik: menjaga soket idle
+        // (diam/mode bangun) tidak diputus NAT/proxy, dan mendeteksi
+        // soket setengah-mati (tidak ada pong >75 detik -> tutup, biar
+        // sambung ulang bersih). Timer background HP bisa melambat,
+        // jadi ambangnya longgar.
+        function startHeartbeat() {
+          stopHeartbeat();
+          lastPongAt = Date.now();
+          heartbeatTimerId = setInterval(function () {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            if (lastPongAt && Date.now() - lastPongAt > 75000) {
+              try { ws.close(); } catch (e) {}
+              return;
+            }
+            try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) {}
+          }, 20000);
+        }
+        function stopHeartbeat() {
+          if (heartbeatTimerId) { clearInterval(heartbeatTimerId); heartbeatTimerId = null; }
+        }
+        // Status "menyambung ulang" Mode Live HANYA bila belum pulih
+        // setelah 6 detik: putus singkat (rollover/diam/GoAway) yang
+        // pulih 1-3 detik tidak terlihat sama sekali.
+        function showLiveReconnectStatusSoon() {
+          if (liveGraceTimerId) return;
+          liveGraceTimerId = setTimeout(function () {
+            liveGraceTimerId = null;
+            if (liveMode && !liveActive && connected) {
+              setStatus("Mode Live terputus — menyambung ulang sendiri…", true);
+            }
+          }, 6000);
+        }
+        function clearLiveReconnectStatus() {
+          if (liveGraceTimerId) { clearTimeout(liveGraceTimerId); liveGraceTimerId = null; }
         }
         // Jadwalkan spanduk offline setelah masa tenggang: kalau koneksi
         // sudah kembali sebelum itu, timer dibatalkan (ready /
@@ -1232,6 +1364,13 @@
           // tombol terlihat supaya pemilik bisa mengetuknya kapan saja —
           // jangan disembunyikan lagi oleh retry berikutnya.
           retryBtn.style.display = (retryQuiet || !offlineShown) ? "none" : "";
+          // Percobaan pertama SEGERA (dulu menunggu 5 detik penuh —
+          // itu yang membuat reconnect terasa lama/sering terlihat),
+          // lalu backoff 1/2/5/10 detik dibatasi RETRY_INTERVAL_MS.
+          var backoff = [0, 1000, 2000, 5000, 10000];
+          var delay = Math.min(RETRY_INTERVAL_MS, backoff[Math.min(retryAttempt, backoff.length - 1)]);
+          if (retryAttempt === 0) delay = 0;
+          retryAttempt++;
           retryTimerId = setTimeout(function () {
             retryTimerId = null;
             if (!retryLoopActive) return;
@@ -1240,7 +1379,7 @@
               return;
             }
             attemptHealthCheck();
-          }, RETRY_INTERVAL_MS);
+          }, delay);
         }
         function startRetryLoop(quiet) {
           connected = false;
@@ -1259,6 +1398,7 @@
           }
           retryLoopActive = true;
           retryStartedAt = Date.now();
+          retryAttempt = 0;
           if (!quiet) {
             setConn("off", "Mencoba lagi…");
             setStatus("Mencoba menghubungkan lagi…", false);
@@ -1273,6 +1413,9 @@
 
         /* ---------- health check, then connect ---------- */
         function attemptHealthCheck() {
+          if (healthInFlight) return; // anti balapan: satu pemeriksaan saja
+          if (connected && ws && ws.readyState === WebSocket.OPEN) return;
+          healthInFlight = true;
           var ctrl = ("AbortController" in window) ? new AbortController() : null;
           var timer = null;
           if (ctrl) timer = setTimeout(function () { ctrl.abort(); }, 8000);
@@ -1283,16 +1426,18 @@
               return r.json();
             })
             .then(function (data) {
+              healthInFlight = false;
               if (data && data.voice) voiceInfo.textContent = "Suara: " + data.voice;
               if (data && data.ok === false) throw new Error("health not ok");
               retryLoopActive = false;
               clearRetryTimer();
               clearOfflineGrace();
-              retryBtn.style.display = "";
+              retryBtn.style.display = "none";
               banner.classList.remove("show");
               connectWS();
             })
             .catch(function () {
+              healthInFlight = false;
               if (timer) clearTimeout(timer);
               if (retryLoopActive) {
                 if (Date.now() - retryStartedAt >= RETRY_MAX_MS) {
@@ -2001,6 +2146,167 @@
             window.speechSynthesis.speak(u);
           } catch (e) { /* diam saja kalau tidak bisa bicara */ }
         }
+
+
+        /* ---------- Jadwal, pengingat & catatan ---------- */
+        var nsData = { notes: [], schedules: [] };
+        function renderNotesSchedule(data) {
+          nsData = data || { notes: [], schedules: [] };
+          var sl = document.getElementById("scheduleList");
+          var nl = document.getElementById("notesList");
+          function fill(el, items, emptyText, render) {
+            if (!el) return;
+            el.innerHTML = "";
+            if (!items.length) { var d = document.createElement("div"); d.className = "ns-empty"; d.textContent = emptyText; el.appendChild(d); return; }
+            items.forEach(function (it) { el.appendChild(render(it)); });
+          }
+          fill(sl, (nsData.schedules || []).filter(function (x) { return !x.deliveredAt; }),
+            "Belum ada jadwal. Bilang saja: Nadia, ingatkan saya besok jam 7 …", function (it) {
+              var row = document.createElement("div"); row.className = "ns-item";
+              var txt = document.createElement("div"); txt.className = "txt"; txt.textContent = it.title;
+              var when = document.createElement("span"); when.className = "when";
+              when.textContent = it.when || new Date(it.at).toLocaleString("id-ID");
+              txt.appendChild(when); row.appendChild(txt);
+              var del = document.createElement("button"); del.type = "button"; del.textContent = "Hapus";
+              del.addEventListener("click", function () { sendWs({ type: "delete_schedule_id", id: it.id }); });
+              row.appendChild(del); return row;
+            });
+          fill(nl, nsData.notes || [], "Belum ada catatan. Bilang saja: Nadia, catat …", function (it) {
+            var row = document.createElement("div"); row.className = "ns-item";
+            var txt = document.createElement("div"); txt.className = "txt"; txt.textContent = it.text; row.appendChild(txt);
+            var del = document.createElement("button"); del.type = "button"; del.textContent = "Hapus";
+            del.addEventListener("click", function () { sendWs({ type: "delete_note_id", id: it.id }); });
+            row.appendChild(del); return row;
+          });
+        }
+        function sendWs(obj) { try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); } catch (e) {} }
+        (function () {
+          var sb = document.getElementById("scheduleBtn"), nb = document.getElementById("notesBtn"), fb = document.getElementById("notifBtn");
+          if (sb) sb.addEventListener("click", function () {
+            document.getElementById("schedulePanel").classList.toggle("show");
+            sendWs({ type: "notes_schedule_list" });
+          });
+          if (nb) nb.addEventListener("click", function () {
+            document.getElementById("notesPanel").classList.toggle("show");
+            sendWs({ type: "notes_schedule_list" });
+          });
+          if (fb) fb.addEventListener("click", function () {
+            if (!("Notification" in window)) { addSystem("Browser ini tidak mendukung notifikasi pengingat."); return; }
+            Notification.requestPermission().then(function (perm) {
+              addSystem(perm === "granted" ? "🔔 Notifikasi pengingat aktif." : "Notifikasi pengingat belum diizinkan; pengingat tetap tampil dan dibacakan di aplikasi Nadia.");
+            }).catch(function () {});
+          });
+        })();
+
+        /* ---------- Musik langsung dari YouTube (di dalam aplikasi) ---------- */
+        var ytPlayer = null, ytReady = false, ytQueue = [], ytIndex = 0, ytApiLoading = false;
+        var musicWasPlaying = false, musicDucked = false, musicCheckTimer = null;
+        function loadYtApi(cb) {
+          if (window.YT && window.YT.Player) { cb(); return; }
+          if (!ytApiLoading) {
+            ytApiLoading = true;
+            var tag = document.createElement("script");
+            tag.src = "https://www.youtube.com/iframe_api";
+            document.head.appendChild(tag);
+          }
+          var prev = window.onYouTubeIframeAPIReady;
+          window.onYouTubeIframeAPIReady = function () { if (prev) prev(); cb(); };
+        }
+        function showBigPlay(show) {
+          var b = document.getElementById("musicBigPlay");
+          if (b) b.style.display = show ? "block" : "none";
+        }
+        function playYtIndex(i) {
+          if (!ytQueue.length) return;
+          ytIndex = ((i % ytQueue.length) + ytQueue.length) % ytQueue.length;
+          var v = ytQueue[ytIndex];
+          var title = document.getElementById("musicTitle");
+          if (title) title.textContent = "🎵 " + (v.title || "Musik dari YouTube");
+          showBigPlay(false);
+          if (ytPlayer && ytReady) {
+            try { ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
+            armMusicAutoplayCheck();
+          }
+        }
+        function armMusicAutoplayCheck() {
+          if (musicCheckTimer) clearTimeout(musicCheckTimer);
+          musicCheckTimer = setTimeout(function () {
+            try {
+              var st = ytPlayer && ytReady ? ytPlayer.getPlayerState() : -1;
+              if (st !== 1 && st !== 3) showBigPlay(true); // autoplay diblokir HP
+            } catch (e) { showBigPlay(true); }
+          }, 3000);
+        }
+        function startDirectMusic(query, videos) {
+          if (!videos || !videos.length) return;
+          ytQueue = videos; ytIndex = 0;
+          var panel = document.getElementById("musicPanel");
+          if (panel) { panel.classList.add("show"); panel.setAttribute("aria-hidden", "false"); }
+          loadYtApi(function () {
+            if (!ytPlayer) {
+              ytPlayer = new window.YT.Player("ytPlayerWrap", {
+                videoId: ytQueue[0].videoId,
+                playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+                events: {
+                  onReady: function (e) { ytReady = true; try { e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
+                  onStateChange: function (e) {
+                    if (e.data === 1) { musicWasPlaying = true; showBigPlay(false); }
+                    if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
+                  },
+                  onError: function () { playYtIndex(ytIndex + 1); } // embed dimatikan -> hasil berikutnya
+                }
+              });
+              var t = document.getElementById("musicTitle");
+              if (t) t.textContent = "🎵 " + (ytQueue[0].title || query || "Musik dari YouTube");
+            } else {
+              playYtIndex(0);
+            }
+          });
+        }
+        function controlDirectMusic(action) {
+          if (!ytPlayer || !ytReady) {
+            if (action === "stop") { var p = document.getElementById("musicPanel"); if (p) p.classList.remove("show"); }
+            return;
+          }
+          try {
+            if (action === "pause") ytPlayer.pauseVideo();
+            else if (action === "resume") { ytPlayer.playVideo(); armMusicAutoplayCheck(); }
+            else if (action === "next") playYtIndex(ytIndex + 1);
+            else if (action === "stop") {
+              ytPlayer.stopVideo(); musicWasPlaying = false;
+              var panel = document.getElementById("musicPanel");
+              if (panel) { panel.classList.remove("show"); panel.setAttribute("aria-hidden", "true"); }
+            }
+          } catch (e) {}
+        }
+        // Redam musik saat Nadia bicara, lanjutkan setelahnya.
+        function duckMusicForNadia() {
+          try {
+            if (ytPlayer && ytReady && ytPlayer.getPlayerState() === 1) {
+              musicDucked = true; ytPlayer.pauseVideo();
+            }
+          } catch (e) {}
+        }
+        function unduckMusic() {
+          if (!musicDucked) return;
+          musicDucked = false;
+          try { if (ytPlayer && ytReady) ytPlayer.playVideo(); } catch (e) {}
+        }
+        (function () {
+          var big = document.getElementById("musicBigPlay");
+          if (big) big.addEventListener("click", function () { showBigPlay(false); controlDirectMusic("resume"); });
+          var pause = document.getElementById("musicPauseBtn");
+          if (pause) pause.addEventListener("click", function () {
+            try {
+              if (ytPlayer && ytReady && ytPlayer.getPlayerState() === 1) { ytPlayer.pauseVideo(); pause.textContent = "▶ Lanjut"; }
+              else { controlDirectMusic("resume"); pause.textContent = "⏸ Jeda"; }
+            } catch (e) {}
+          });
+          var next = document.getElementById("musicNextBtn");
+          if (next) next.addEventListener("click", function () { controlDirectMusic("next"); });
+          var stop = document.getElementById("musicStopBtn");
+          if (stop) stop.addEventListener("click", function () { controlDirectMusic("stop"); });
+        })();
 
         /* ---------- Kamera di dalam aplikasi ---------- */
         var cameraStream = null;       // MediaStream pratinjau kamera
@@ -2844,7 +3150,7 @@
         }
 
         function sendLivePcm(float32) {
-          if (!liveMode || !liveActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+          if (!liveMode || (!liveActive && !liveRecovering) || !ws || ws.readyState !== WebSocket.OPEN) return;
           // Lacak ucapan untuk watchdog: hitung RMS chunk ini; kalau ada
           // suara (bukan hening), catat waktunya — dipakai untuk mendeteksi
           // sesi yang diam padahal pengguna sudah bicara.
@@ -2949,6 +3255,7 @@
           return livePlaybackCtx;
         }
         function enqueueLiveAudio(b64) {
+          if (typeof duckMusicForNadia === "function") duckMusicForNadia();
           if (muted) return;
           var ctx = livePlaybackContext();
           if (!ctx) return;
@@ -2977,7 +3284,7 @@
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
             livePlayTime += chunk.length / 24000;
           }
-          if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; }
+          if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; setTimeout(function () { if (typeof unduckMusic === "function") unduckMusic(); }, 800); }
         }
         function flushLivePlayback() {
           livePlayQueue = [];
@@ -3044,10 +3351,15 @@
               return;
             }
             startLiveWatchdog();
-            setStatus("Mode Live — menyambungkan…", true);
+            // Sambung ulang setelah putus singkat: jangan kedipkan
+            // status; tampilkan hanya bila lama belum pulih.
+            if (liveRecovering) showLiveReconnectStatusSoon();
+            else setStatus("Mode Live — menyambungkan…", true);
           } else {
             var wasActive = liveActive;
             liveActive = false;
+            liveRecovering = false;
+            clearLiveReconnectStatus();
             stopLiveCapture();
             flushLivePlayback();
             stopLiveWatchdog();
@@ -3068,10 +3380,19 @@
         // menghidupkan Live lagi.
         function suspendLiveMode() {
           liveActive = false;
-          stopLiveCapture();
+          liveRecovering = true;
+          // Mic capture DIBIARKAN jalan sebentar: saat WS kembali,
+          // live_start langsung terkirim tanpa menunggu izin/stream
+          // mic baru (itu jeda reconnect yang terasa). Bila WS lama
+          // tidak kembali (>60 dtk), capture dimatikan.
+          if (suspendCaptureTimerId) clearTimeout(suspendCaptureTimerId);
+          suspendCaptureTimerId = setTimeout(function () {
+            suspendCaptureTimerId = null;
+            if (!connected) { stopLiveCapture(); liveRecovering = false; }
+          }, 60000);
           flushLivePlayback();
           stopLiveWatchdog();
-          setStatus("Mode Live dijeda — menyambung ulang…", true);
+          showLiveReconnectStatusSoon();
           refreshControls();
         }
 
@@ -3138,7 +3459,8 @@
           // sesi lagi; server juga memulihkan sendiri dengan backoff.
           liveAutoRestarts++;
           liveSessionSince = now;
-          setStatus("Mode Live — menyambungkan ulang…", true);
+          liveRecovering = true;
+          showLiveReconnectStatusSoon();
           try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_restart" })); } catch (e) {}
         }
         function startLiveWatchdog() {
@@ -3155,6 +3477,23 @@
           });
         }
 
+        // Layar menyala lagi / aplikasi kembali ke depan / jaringan
+        // kembali: sambung ulang SEGERA (jangan tunggu timer yang
+        // dibekukan browser saat background), atau ping untuk
+        // memeriksa soket yang masih terbuka.
+        if (document.addEventListener) document.addEventListener("visibilitychange", function () {
+          if (document.hidden) return;
+          if (liveCtx && liveCtx.state === "suspended") liveCtx.resume();
+          if (livePlaybackCtx && livePlaybackCtx.state === "suspended") livePlaybackCtx.resume();
+          if (connected && ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) {}
+          } else if (!connected && !retryLoopActive) {
+            checkAndConnect();
+          }
+        });
+        if (window.addEventListener) window.addEventListener("online", function () {
+          if (!connected && !retryLoopActive) checkAndConnect();
+        });
         document.addEventListener("pointerdown", function () {
           if (autoCtx && autoCtx.state === "suspended") autoCtx.resume();
         }, true);

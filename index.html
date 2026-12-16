@@ -1151,6 +1151,24 @@
           try { sessionStorage.setItem("nadiaTabId", nadiaTabId); } catch (e) {}
         }
         var wsGen = 0;           // generasi soket: handler soket lama diabaikan
+        // Penanda APK/web untuk log server (2026-12-16 malam: log tidak
+        // bisa membedakan APK vs web). APK baru mengirim ?src=apk;
+        // APK v6 yang sudah terpasang terdeteksi dari user-agent WebView
+        // ("; wv)") jadi tidak perlu install ulang hanya untuk penanda.
+        var nadiaPlatform = "web";
+        try {
+          if (/[?&]src=apk(?:&|$)/.test(location.search || "") ||
+              /;\s*wv\)/.test(navigator.userAgent || "")) nadiaPlatform = "apk";
+        } catch (e) {}
+        // Sambung ulang CEPAT setelah putus di tengah ngobrol: server
+        // baru saja terbukti hidup, jadi 3 percobaan pertama langsung
+        // membuka WebSocket tanpa menunggu health-check (fetch /health
+        // dulu menambah jeda diam; log 2026-12-16 22.38 putus dari
+        // proxy host selagi Chandra ngobrol terus). Health-check tetap
+        // jadi jalur berikutnya bila WS langsung gagal berulang —
+        // di situlah spanduk backend-belum-aktif diputuskan (>=3
+        // kegagalan /health nyata, aturan false-offline tidak berubah).
+        var directReconnectLeft = 0;
         var connectedSince = 0;  // kapan ready terakhir (deteksi putus cepat berulang)
         var liveElsewhere = false; // sesi Live dipegang tab lain: tab ini siaga
         var liveClaimNext = false; // live_start berikut = ambil alih (foreground/ketukan)
@@ -1238,7 +1256,7 @@
         }
 
 
-        function connectWS() {
+        function connectWS(fastReconnect) {
           // Sudah tersambung di socket ini: jangan ganggu sesi Live yang
           // sedang berjalan. Socket lama yang tertinggal (mis. percobaan
           // sambung sebelumnya) ditutup diam-diam — handler-nya dimatikan
@@ -1252,7 +1270,7 @@
           var sock;
           try {
             sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId) +
-              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2");
+              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2&src=" + nadiaPlatform);
           } catch (e) {
             onBackendDown();
             return;
@@ -1260,10 +1278,13 @@
           ws = sock;
           var gen = ++wsGen;
           var opened = false;
+          // Percobaan sambung-ulang cepat: handshake yang menggantung
+          // >4 dtk dianggap gagal dan lanjut percobaan berikut, jangan
+          // diam 10 dtk. Sambungan awal/health tetap 10 dtk.
           var openTimeout = setTimeout(function () {
             if (gen !== wsGen || ws !== sock) return; // soket lama: abaikan
             if (!opened) { try { sock.close(); } catch (e) {} onBackendDown(); }
-          }, 10000);
+          }, fastReconnect ? 4000 : 10000);
 
           sock.onopen = function () {
             if (gen !== wsGen || ws !== sock) return;
@@ -1277,6 +1298,7 @@
             var msg;
             try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (!msg || !msg.type) return;
+            lastPongAt = Date.now(); // pesan apa pun = soket terbukti hidup
             // Tanda sesi Live hidup untuk watchdog: bukan hanya respons
             // model. live_alive (transkrip masuk/lirik/giliran [DIAM]/
             // tool call dari server), state, transkrip, dan pesan aksi
@@ -1712,7 +1734,14 @@
               // semula selama masa tenggang; scheduleOfflineBanner baru
               // mengubahnya bila belum kembali setelah 10 detik.
               scheduleOfflineBanner();
+              directReconnectLeft = 3; // WS langsung dulu, tanpa health-check
               startRetryLoop(true, stableMs <= 60000);
+            } else if (directReconnectLeft > 0 || retryStartedAt) {
+              // Percobaan langsung gagal sebelum ready: lanjutkan
+              // episode yang sama (backoff + jam retry TIDAK direset,
+              // supaya tidak jadi loop rapat), diam-diam selama
+              // masa tenggang spanduk.
+              startRetryLoop(true, true);
             } else {
               onBackendDown();
             }
@@ -1730,11 +1759,15 @@
           retryQuiet = false;
           offlineShown = false;
         }
-        // Heartbeat aplikasi->server tiap 20 detik: menjaga soket idle
+        // Heartbeat aplikasi->server tiap 10 detik: menjaga soket idle
         // (diam/mode bangun) tidak diputus NAT/proxy, dan mendeteksi
-        // soket setengah-mati (tidak ada pong >75 detik -> tutup, biar
-        // sambung ulang bersih). Timer background HP bisa melambat,
-        // jadi ambangnya longgar.
+        // soket setengah-mati (proxy memutus diam-diam, soket terlihat
+        // terbuka padahal audio Chandra masuk ke kehampaan — itu diam
+        // tidak menjawab 2026-12-16 malam). Di depan layar + Mode Live
+        // ambangnya 30 dtk (3 ping tanpa pong/pesan apa pun = mati,
+        // tutup lalu sambung ulang cepat); background/layar mati tetap
+        // longgar 180 dtk karena timer dibekukan browser (toleransi
+        // ketat dulu menutup soket sehat dan jadi loop).
         var lastHeartbeatTick = 0;
         function startHeartbeat() {
           stopHeartbeat();
@@ -1749,7 +1782,9 @@
             // loop menyambungkan terus. Beri kesempatan pong dulu.
             if (now - lastHeartbeatTick > 40000) lastPongAt = now;
             lastHeartbeatTick = now;
-            if (lastPongAt && now - lastPongAt > 180000) {
+            var pongTimeoutMs = (!document.hidden &&
+              typeof liveMode !== "undefined" && liveMode) ? 30000 : 180000;
+            if (lastPongAt && now - lastPongAt > pongTimeoutMs) {
               try { ws.close(); } catch (e) {}
               return;
             }
@@ -1859,12 +1894,27 @@
           // lalu backoff 1/2/5/10 detik dibatasi RETRY_INTERVAL_MS.
           var backoff = [0, 2000, 5000, 10000, 15000];
           var delay = Math.min(RETRY_INTERVAL_MS, backoff[Math.min(retryAttempt, backoff.length - 1)]);
+          // Sambung ulang langsung: jeda jauh lebih pendek (0/0,5/1,5
+          // dtk) selama percobaan awal; putus cepat berulang tetap
+          // kena backoff penuh di atas (retryAttempt >= 3).
+          if (directReconnectLeft > 0 && retryAttempt < 3) {
+            delay = [0, 500, 1500][retryAttempt];
+          }
           retryAttempt++;
           retryTimerId = setTimeout(function () {
             retryTimerId = null;
             if (!retryLoopActive) return;
             if (Date.now() - retryStartedAt >= RETRY_MAX_MS) {
               showRetryExhausted();
+              return;
+            }
+            if (directReconnectLeft > 0) {
+              // Langsung WebSocket, tanpa health-check. Loop dimatikan
+              // dulu; bila gagal sebelum ready, onclose melanjutkan
+              // episode ini dengan backoff yang sama.
+              directReconnectLeft--;
+              retryLoopActive = false;
+              connectWS(true);
               return;
             }
             attemptHealthCheck();
@@ -1958,6 +2008,7 @@
           clearOfflineGrace();
           clearRetryTimer();
           retryLoopActive = false;
+          directReconnectLeft = 0;
           retryStartedAt = 0;
           retryAttempt = 0; // ketukan manual: coba segera lagi
           banner.classList.remove("show");
@@ -3774,24 +3825,32 @@
         }
 
         // Buffer perintah saat WS putus: ucapan Chandra di celah
-        // putus-sambung (2-5 dtk) dulu hilang begitu saja. Simpan
-        // chunk PCM terakhir (maks ~8 dtk, hanya yang ada suaranya
-        // + konteksnya) dan putar ke sesi begitu live_ready lagi.
+        // putus-sambung dulu hilang begitu saja. Simpan chunk PCM
+        // terakhir maks ~20 dtk (200 chunk x 100 ms; dulu 8 dtk —
+        // celah putus proxy + sambung ulang bisa lebih lama dari itu,
+        // log diam 70-118 dtk 2026-12-16 malam) dan putar ke sesi
+        // begitu live_ready lagi, hanya bila masih segar (<30 dtk).
+        // Hening/lirik di tepi dipangkas: kirim dari 0,5 dtk sebelum
+        // ucapan keras pertama sampai 0,5 dtk sesudah yang terakhir,
+        // supaya model tidak menerima 20 dtk hening/lirik basi.
         var pendingLiveAudio = [];
         function bufferPendingLiveAudio(b64, rms) {
           pendingLiveAudio.push({ at: Date.now(), data: b64, rms: rms });
-          if (pendingLiveAudio.length > 80) pendingLiveAudio.splice(0, pendingLiveAudio.length - 80);
+          if (pendingLiveAudio.length > 200) pendingLiveAudio.splice(0, pendingLiveAudio.length - 200);
         }
         function flushPendingLiveAudio() {
           if (!pendingLiveAudio.length || !ws || ws.readyState !== WebSocket.OPEN) return;
           var now = Date.now();
-          // Hanya kirim bila ada ucapan nyata di buffer (bukan lirik/
-          // hening panjang) dan masih segar (<15 dtk).
-          var fresh = pendingLiveAudio.filter(function (c) { return now - c.at <= 15000; });
+          var fresh = pendingLiveAudio.filter(function (c) { return now - c.at <= 30000; });
           pendingLiveAudio = [];
-          var loud = fresh.some(function (c) { return c.rms > 0.02; });
-          if (!loud) return;
-          for (var i = 0; i < fresh.length; i++) {
+          var firstLoud = -1, lastLoud = -1;
+          for (var k = 0; k < fresh.length; k++) {
+            if (fresh[k].rms > 0.02) { if (firstLoud < 0) firstLoud = k; lastLoud = k; }
+          }
+          if (firstLoud < 0) return; // tidak ada ucapan nyata: jangan kirim
+          var start = Math.max(0, firstLoud - 5);
+          var end = Math.min(fresh.length - 1, lastLoud + 5);
+          for (var i = start; i <= end; i++) {
             try { ws.send(JSON.stringify({ type: "live_audio", data: fresh[i].data })); } catch (e) { break; }
           }
           if (typeof noteWsFrame === "function") noteWsFrame();

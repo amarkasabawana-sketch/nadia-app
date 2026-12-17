@@ -1108,6 +1108,10 @@
         };
         function applyState(state) {
           serverState = state;
+          // Karantina gema: giliran bicara Nusa berlangsung sampai
+          // server bilang LISTENING *dan* suara selesai terdengar
+          // (lihat liveEchoHoldActive), bukan sampai antrean kosong.
+          if (typeof noteNusaSpeakingState === "function") noteNusaSpeakingState(state);
           setEyeState(state);
           busy = state !== "IDLE" && state !== "LISTENING";
           if (!recording && !autoRecording && !memoRecording) {
@@ -4067,20 +4071,99 @@
         // (+ ekor 300 ms tunda nirkabel) chunk mic DITAHAN lokal,
         // tidak dikirim ke Live. Selaan keras berkelanjutan tetap
         // memotong: flush playback, buka tahan, kirim buffer.
-        var liveEchoHoldUntil = 0;         // ekor tahan sesudah playback selesai
+        var liveEchoHoldUntil = 0;         // karantina sesudah terdengar selesai
         var liveEchoBypassUntil = 0;       // barge-in terbukti: kirim seperti biasa
-        var liveEchoBuffer = [];           // chunk tertahan terakhir (untuk barge-in)
+        var liveEchoBuffer = [];           // {bytes,rms,at} tertahan (barge-in saja)
         var liveWasPlaying = false;
+        // Lapis 1 karantina gema (2026-12-17 malam, double-bicara):
+        // hold lama lepas saat antrean jadwal kosong, padahal suara
+        // masih dalam perjalanan jitter + elemen media + nirkabel
+        // dan belum selesai TERDENGAR di ruangan; sisa kalimat bocor
+        // ke mic dan Nusa menjawab suaranya sendiri. Sekarang
+        // keadaan bicara berlangsung dari audio pertama / state
+        // SPEAKING sampai state LISTENING *dan* akhir terdengar
+        // yang diperkirakan (akhir jadwal + tunda media/nirkabel
+        // ~900 ms), ambil yang paling akhir, baru karantina 800 ms.
+        // Jeda antar-ledakan audio di tengah kalimat TIDAK membuka
+        // hold. Chunk selama hold+karantina DIBUANG (tidak masuk
+        // pre-roll/pending), kecuali potongan onset selaan keras.
+        var liveEchoTurnActive = false;    // giliran bicara Nusa belum selesai
+        var liveEchoServerSpeaking = false;
+        var liveEchoHeardEndWall = 0;      // perkiraan suara selesai terdengar
+        var liveEchoLevel = 0;             // RMS gema terukur selagi Nusa bicara
+        var liveEchoHoldLogged = false;
+        var liveEchoSpeakingSince = 0;
         function nusaPlaybackActive() {
           if (livePlayQueue.length) return true;
           var ctx = livePlaybackCtx;
           return !!(ctx && livePlayTime && livePlayTime > ctx.currentTime + 0.02);
         }
+        function reportEchoLog(eventName, rms) {
+          try {
+            if (typeof ws !== "undefined" && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "echo_log", event: eventName,
+                rms: Math.round((rms || 0) * 1000) / 1000 }));
+            }
+          } catch (e) {}
+        }
+        function noteNusaSpeakingState(state) {
+          if (state === "SPEAKING") {
+            if (!liveEchoServerSpeaking) liveEchoSpeakingSince = Date.now();
+            liveEchoServerSpeaking = true;
+            if (!liveEchoTurnActive) {
+              liveEchoTurnActive = true;
+              livePreRoll = []; // awalan lama bisa berisi gema: buang
+              if (!liveEchoHoldLogged) { liveEchoHoldLogged = true; reportEchoLog("hold-mulai", 0); }
+            }
+          } else if (state === "LISTENING" || state === "IDLE") {
+            liveEchoServerSpeaking = false;
+          }
+        }
+        function noteNusaAudioQueued() {
+          if (!liveEchoTurnActive) {
+            liveEchoTurnActive = true;
+            livePreRoll = [];
+            if (!liveEchoHoldLogged) { liveEchoHoldLogged = true; reportEchoLog("hold-mulai", 0); }
+          }
+          // Akhir terdengar diperkirakan dari akhir jadwal terakhir
+          // (liveLastPlayEndWall diperbarui scheduler) + tunda
+          // elemen media/nirkabel; minimal sekarang + 900 ms.
+          var est = Math.max(Date.now() + 900, (liveLastPlayEndWall || 0) + 900);
+          if (est > liveEchoHeardEndWall) liveEchoHeardEndWall = est;
+        }
         function liveEchoHoldActive(now) {
           if (now < liveEchoBypassUntil) return false;
-          if (nusaPlaybackActive()) { liveWasPlaying = true; return true; }
-          if (liveWasPlaying) { liveWasPlaying = false; liveEchoHoldUntil = now + 300; }
-          return now < liveEchoHoldUntil;
+          // Pengaman: state SPEAKING tanpa audio/playback >15 dtk
+          // tidak boleh mengunci mic selamanya.
+          if (liveEchoServerSpeaking && !nusaPlaybackActive() &&
+              liveEchoSpeakingSince && now - liveEchoSpeakingSince > 15000) {
+            liveEchoServerSpeaking = false;
+          }
+          if (nusaPlaybackActive() || liveEchoServerSpeaking) {
+            liveWasPlaying = true;
+            if (!liveEchoTurnActive) noteNusaAudioQueued();
+            var est = Math.max(now + 900, (liveLastPlayEndWall || 0) + 900);
+            if (est > liveEchoHeardEndWall) liveEchoHeardEndWall = est;
+            return true;
+          }
+          if (liveEchoTurnActive) {
+            // Antrean kosong bisa cuma jeda antar-ledakan: hold
+            // tetap sampai akhir terdengar, lalu karantina 800 ms.
+            if (now < liveEchoHeardEndWall) return true;
+            liveEchoTurnActive = false;
+            liveWasPlaying = false;
+            liveEchoHoldUntil = Math.max(liveEchoHoldUntil, now + 800);
+            liveEchoBuffer = [];
+            livePreRoll = [];
+            return true;
+          }
+          if (liveWasPlaying) {
+            liveWasPlaying = false;
+            liveEchoHoldUntil = Math.max(liveEchoHoldUntil, now + 800);
+          }
+          if (now < liveEchoHoldUntil) return true;
+          if (liveEchoHoldLogged) { liveEchoHoldLogged = false; reportEchoLog("hold-lepas", liveEchoLevel); }
+          return false;
         }
         var liveUnsupportedShown = false;
         // Watchdog Mode Live (kasus 19:10:53 — sesi diam total setelah
@@ -4235,7 +4318,7 @@
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           // Gema playback sendiri bukan ucapan Chandra: jangan
           // hitung untuk watchdog (bisa menutupi sesi mati).
-          if (micRms > 0.015 && (!nusaPlaybackActive() || micRms > 0.18)) lastLiveMicSpeech = Date.now();
+          if (micRms > 0.015 && !liveEchoHoldActive(Date.now())) lastLiveMicSpeech = Date.now();
           // Barge-in lokal: Chandra bicara keras selagi suara Nusa
           // masih diputar -> buang antrean putar SEKARANG, jangan
           // tunggu interupsi server (itu yang membuat Nusa terasa
@@ -4252,18 +4335,30 @@
           // flush lokal sendiri. Selaan lokal sekarang wajib keras
           // DAN berkelanjutan >=350 ms; selaan biasa tetap dipotong
           // server begitu transkrip membuktikan itu Chandra.
-          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.18) {
+          // Level gema terukur: RMS mic selagi Nusa bicara adalah
+          // patokan suara speaker sendiri; selaan harus jelas di
+          // atasnya supaya speaker keras tidak menyela dirinya.
+          if (liveEchoTurnActive || nusaPlaybackActive()) {
+            if (micRms > liveEchoLevel) liveEchoLevel = micRms;
+            else liveEchoLevel = liveEchoLevel * 0.995;
+          }
+          var liveBargeThreshold = Math.max(0.18, liveEchoLevel * 1.6);
+          if ((livePlayQueue.length || livePlaySources.length || liveEchoTurnActive) && micRms > liveBargeThreshold) {
             liveBargeChunks += float32.length / (liveCtx ? liveCtx.sampleRate : 48000) * 1000;
             if (liveBargeChunks >= 350) {
               liveBargeChunks = 0;
               // Selaan keras terbukti: buka tahan gema dan kirim
-              // buffer tertahan supaya kata Chandra tidak hilang.
+              // HANYA potongan sejak onset keras (chunk RMS tinggi);
+              // bagian sebelum onset isinya gema dan dibuang.
               liveEchoBypassUntil = Date.now() + 2000;
               liveEchoHoldUntil = 0; liveWasPlaying = false;
+              liveEchoTurnActive = false; liveEchoServerSpeaking = false;
+              reportEchoLog("barge-in", micRms);
               flushLivePlayback();
               if (ws && ws.readyState === WebSocket.OPEN && liveEchoBuffer.length) {
                 try {
-                  for (var bi = 0; bi < liveEchoBuffer.length; bi++) sendLiveChunk(liveEchoBuffer[bi]);
+                  var onset = liveEchoBuffer.filter(function (c) { return c.rms > liveBargeThreshold * 0.7; });
+                  for (var bi = 0; bi < onset.length; bi++) sendLiveChunk(onset[bi].bytes);
                 } catch (e) { /* chunk berikutnya tetap jalan */ }
               }
               liveEchoBuffer = []; livePreRoll = [];
@@ -4295,8 +4390,11 @@
           // dulu") = mic normal, perintah & panggilan "Nusa"
           // terdengar realtime seperti semula.
           if (liveEchoHoldActive(Date.now())) {
-            liveEchoBuffer.push(bytes);
+            // Dibuang dari semua jalur kirim (pre-roll/pending);
+            // buffer kecil ini hanya untuk onset selaan keras.
+            liveEchoBuffer.push({ bytes: bytes, rms: chunkRms, at: Date.now() });
             if (liveEchoBuffer.length > 12) liveEchoBuffer.splice(0, liveEchoBuffer.length - 12);
+            livePreRoll = [];
             return;
           }
           if (liveEchoBuffer.length) liveEchoBuffer = [];
@@ -4647,6 +4745,7 @@
           } catch (e) { return; }
           if (!f32.length) return;
           livePlayQueue.push(f32);
+          noteNusaAudioQueued();
           if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);
           scheduleLivePlayback();
         }
@@ -4681,6 +4780,7 @@
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
             livePlayTime += chunk.length / 24000;
             liveLastPlayEndWall = Date.now() + Math.max(0, (livePlayTime - ctx.currentTime) * 1000);
+            if (liveLastPlayEndWall + 900 > liveEchoHeardEndWall) liveEchoHeardEndWall = liveLastPlayEndWall + 900;
           }
           if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; setTimeout(function () { if (typeof unduckMusic === "function") unduckMusic(); }, 800); }
         }
@@ -4688,6 +4788,12 @@
           livePlayQueue = [];
           livePlayTime = 0;
           liveLastPlayEndWall = 0;
+          // Suara yang sudah terlanjur terdengar dari speaker tetap
+          // dikarantina sebentar sesudah flush interupsi.
+          if (liveEchoTurnActive && Date.now() >= liveEchoBypassUntil) {
+            liveEchoHoldUntil = Math.max(liveEchoHoldUntil, Date.now() + 800);
+          }
+          liveEchoTurnActive = false; liveEchoServerSpeaking = false;
           var srcs = livePlaySources.slice();
           livePlaySources = [];
           srcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });

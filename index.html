@@ -1659,12 +1659,30 @@
                 else if (msg.format === "browser" && msg.text) speakLocal(msg.text);
                 break;
               case "sleep":
+                if (msg.keepLive && liveMode) {
+                  // Tidur-siaga di sesi Live yang sama: capture mic
+                  // TETAP jalan (hening tidak dikirim, hemat data),
+                  // server mengabaikan ucapan sampai dipanggil
+                  // "Nusa". Dulu goStandby mematikan capture dan
+                  // pendengar wake-word tidak pernah jalan selagi
+                  // saklar Live nyala -> dipanggil tidak respon (stag).
+                  awake = false;
+                  currentNusaBubble = null;
+                  setStatus("Menunggu dipanggil 'Nusa'…", false);
+                  refreshControls();
+                  break;
+                }
                 if (msg.text) {
                   addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
                 if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 goStandby();
+                break;
+              case "wake":
+                awake = true;
+                setStatus("Mendengarkan…", false);
+                refreshControls();
                 break;
               case "open_url":
                 if (msg.text) {
@@ -3922,11 +3940,11 @@
         function onWakeEnd() {
           noteWakeRecEnded(); // mic SR benar-benar lepas di sini
           if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nusa..."
-          if (!wakeActive || !wakeMode || awake || !connected || liveMode) return;
+          if (!wakeActive || !wakeMode || awake || !connected || liveStream) return;
           if (wakeRestartTimer) return;
           wakeRestartTimer = setTimeout(function () {
             wakeRestartTimer = null;
-            if (!wakeActive || !wakeMode || awake || !connected || liveMode || !wakeRec) return;
+            if (!wakeActive || !wakeMode || awake || !connected || liveStream || !wakeRec) return;
             wakeRecRunning = true;
             try { wakeRec.start(); } catch (e) { if (!e || e.name !== "InvalidStateError") noteWakeRecEnded(); }
           }, 300);
@@ -3952,7 +3970,7 @@
 
         function startWakeListening() {
           // SR hanya saat siaga: tidak pernah bersamaan Live/Otomatis aktif.
-          if (!wakeMode || awake || !connected || memoRecording || liveMode || liveStream) return;
+          if (!wakeMode || awake || !connected || memoRecording || liveStream) return;
           var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) {
             if (!wakeUnsupportedShown) {

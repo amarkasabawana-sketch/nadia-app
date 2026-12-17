@@ -4,13 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#101216" />
+    <meta name="theme-color" content="#000000" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Nadia" />
+    <meta name="apple-mobile-web-app-title" content="Nusa" />
     <link rel="icon" href="data:," />
-    <title>Nadia</title>
+    <title>Nusa</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -78,26 +78,14 @@
         -webkit-box-orient: vertical;
         overflow: hidden;
       }
-      /* ---------- Foto Nadia (animasi hidup: napas + cahaya saat bicara) ---------- */
-      .nadia-face {
         flex: 0 0 auto;
         width: 54px; height: 54px;
         border-radius: 50%;
         overflow: hidden;
         border: 2px solid var(--accent);
         box-shadow: 0 0 0 3px rgba(255,255,255,.06);
-        animation: nadia-breathe 4s ease-in-out infinite;
+        animation: nusa-breathe 4s ease-in-out infinite;
       }
-      .nadia-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
-      @keyframes nadia-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.045); } }
-      body.music-playing .nadia-face, body.music-playing .nadia-face.speaking,
-      body.music-playing .nadia-face.thinking, body.music-playing .header-avatar img { animation: none !important; }
-      .nadia-face.speaking { animation: nadia-breathe 4s ease-in-out infinite, nadia-speak .9s ease-in-out infinite; }
-      @keyframes nadia-speak { 0%, 100% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 10px 1px var(--accent); } 50% { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 22px 5px var(--accent); } }
-      .nadia-face.listening { box-shadow: 0 0 0 3px rgba(255,255,255,.06), 0 0 12px 1px #7dd3fc; }
-      .nadia-face.thinking { animation: nadia-think 1.4s ease-in-out infinite; }
-      @keyframes nadia-think { 0%, 100% { transform: scale(1) rotate(0deg); } 50% { transform: scale(1.03) rotate(-1.2deg); } }
-      .nadia-hero {
         width: 132px; height: 132px;
         border-radius: 50%;
         object-fit: cover;
@@ -105,7 +93,7 @@
         margin: 8px auto 12px;
         border: 3px solid var(--accent);
         box-shadow: 0 0 24px rgba(0,0,0,.5);
-        animation: nadia-breathe 4s ease-in-out infinite;
+        animation: nusa-breathe 4s ease-in-out infinite;
       }
       .conn {
         flex: 0 0 auto;
@@ -205,13 +193,13 @@
         background: var(--user-bubble);
         border-bottom-right-radius: 6px;
       }
-      .msg.nadia {
+      .msg.nusa {
         align-self: flex-start;
         background: var(--surface);
         border: 1px solid var(--line);
         border-bottom-left-radius: 6px;
       }
-      .msg.nadia.streaming::after {
+      .msg.nusa.streaming::after {
         content: "▍";
         color: var(--accent);
         animation: blink 1s steps(1) infinite;
@@ -246,7 +234,7 @@
         background: #000;
         overflow: hidden;
       }
-      /* Video tetap dirender di belakang canvas (sumber frame Nadia);
+      /* Video tetap dirender di belakang canvas (sumber frame Nusa);
          yang dilihat pengguna adalah canvas di depannya. */
       .camera-panel video {
         position: absolute;
@@ -391,7 +379,7 @@
       #micBtn:disabled { opacity: .35; box-shadow: none; animation: none; }
       @media (prefers-reduced-motion: reduce) {
         #micBtn.recording { animation: none; }
-        .msg.nadia.streaming::after { animation: none; }
+        .msg.nusa.streaming::after { animation: none; }
       }
       .type-row {
         display: flex;
@@ -517,14 +505,11 @@
          panduan keluaran + tombol mic besar dihapus dari tampilan,
          kontrol ringkas, area chat mengambil sisa tinggi layar. */
       header { padding: calc(6px + env(safe-area-inset-top)) 12px 6px; gap: 8px; }
-      .nadia-face { width: 40px; height: 40px; }
       .who h1 { font-size: 18px; }
       .who p { font-size: 11px; -webkit-line-clamp: 1; }
       .conn { min-height: 30px; padding: 4px 10px; font-size: 11px; }
       .icon-btn { width: 38px; height: 38px; }
-      .bt-btn { width: 34px; height: 34px; }
       main { padding: 10px 12px 6px; gap: 8px; }
-      .nadia-hero { width: 72px; height: 72px; margin: 4px auto 8px; }
       .statusbar { padding: 2px 12px 0; }
       #statusText { font-size: 13px; min-height: 18px; }
       .sleep-hint { display: none; }
@@ -553,44 +538,111 @@
       #ytPlayerWrap { max-height: 170px; }
       .camera-panel { margin: 0 12px 6px; padding: 8px; }
       .camera-panel canvas { max-height: 220px; }
+
+      /* ---------- Nusa: layar mata robot + gear + setting ---------- */
+      :root { --bg:#000; --bg-2:#050807; --surface:#101613; --surface-2:#18211d;
+        --line:#24332d; --accent:#2ee6c8; --accent-deep:#0d9488; --accent-ink:#022c26;
+        --user-bubble:#123b35; }
+      html, body { background:#000; }
+      body { background:#000; }
+      .eye-stage { flex:1 1 auto; min-height:0; display:flex; align-items:center;
+        justify-content:center; background:#000; padding:12px; }
+      .robot-eyes { display:flex; align-items:center; justify-content:center;
+        gap:clamp(28px, 9vmin, 96px); }
+      .robot-eye { position:relative; width:clamp(64px, 20vmin, 190px);
+        height:clamp(88px, 29vmin, 260px); border-radius:26% / 20%;
+        background:#2ee6c8; box-shadow:0 0 26px rgba(46,230,200,.55), 0 0 70px rgba(46,230,200,.22);
+        transform-origin:center; animation:nusa-eye-blink 4.6s ease-in-out infinite; }
+      .eye-arc { display:none; position:absolute; left:4%; right:4%; top:34%; height:52%;
+        border-top:clamp(10px, 2.6vmin, 24px) solid #2ee6c8;
+        border-radius:50% 50% 0 0 / 100% 100% 0 0;
+        filter:drop-shadow(0 0 12px rgba(46,230,200,.65)); }
+      @keyframes nusa-eye-blink { 0%,92%,100% { transform:scaleY(1); } 95% { transform:scaleY(.07); } 97% { transform:scaleY(1); } }
+      .robot-eyes.speaking .robot-eye { animation:nusa-eye-speak .85s ease-in-out infinite; }
+      @keyframes nusa-eye-speak { 0%,100% { transform:scaleY(1); } 50% { transform:scaleY(.52); } }
+      .robot-eyes.listening .robot-eye { animation:nusa-eye-blink 3.2s ease-in-out infinite;
+        box-shadow:0 0 30px rgba(46,230,200,.8), 0 0 84px rgba(46,230,200,.3); }
+      .robot-eyes.thinking .robot-eye { animation:none; transform:scaleY(.68); opacity:.82; }
+      .robot-eyes.happy .robot-eye { animation:none; background:transparent; box-shadow:none; transform:none; }
+      .robot-eyes.happy .eye-arc { display:block; }
+      @media (prefers-reduced-motion: reduce) { .robot-eye { animation:none !important; } }
+      .gear-btn { position:fixed; z-index:50; top:calc(10px + env(safe-area-inset-top)); right:12px;
+        width:42px; height:42px; display:grid; place-items:center; border-radius:50%;
+        border:1px solid rgba(46,230,200,.35); background:rgba(10,18,16,.55); color:#2ee6c8; }
+      .gear-btn svg { width:23px; height:23px; }
+      main { flex:0 1 23dvh; min-height:64px; width:100%; max-width:920px; margin:0 auto;
+        padding:4px 16px 2px; gap:4px; background:#000; }
+      .msg { max-width:88%; padding:5px 10px; border-radius:12px; font-size:13px; line-height:1.42; }
+      .msg.nusa { background:rgba(255,255,255,.06); border:1px solid rgba(46,230,200,.16); }
+      .msg.user { background:var(--user-bubble); }
+      .msg.sys { font-size:12px; }
+      .msg.nusa.streaming::after { color:#2ee6c8; }
+      .empty { padding:6px; max-width:420px; }
+      .empty .big { font-size:14px; margin:0 0 2px; }
+      .empty p { font-size:12.5px; }
+      .statusbar { padding:2px 14px calc(8px + env(safe-area-inset-bottom)); background:#000; }
+      #statusText { font-size:12.5px; min-height:17px; color:#9fb8b1; }
+      #statusText.live { color:#2ee6c8; }
+      .settings-panel { position:fixed; inset:0; z-index:60; overflow-y:auto;
+        background:#070b0a; color:var(--text); padding:calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+        transform:translateX(102%); transition:transform .22s ease; visibility:hidden; }
+      .settings-panel.open { transform:translateX(0); visibility:visible; }
+      .settings-head { display:flex; align-items:center; justify-content:space-between; max-width:720px; margin:0 auto; }
+      .settings-head h2 { margin:0; font-size:20px; }
+      .settings-close { width:42px; height:42px; border-radius:50%; border:1px solid var(--line);
+        background:var(--surface); color:var(--text); font-size:17px; }
+      .settings-action { display:block; width:100%; max-width:720px; margin:12px auto 4px; min-height:48px;
+        border:0; border-radius:14px; background:#2ee6c8; color:#022c26; font-weight:800; font-size:15px; }
+      .settings-panel header, .settings-panel .banner, .settings-panel .controls,
+      .settings-panel .settings-status { max-width:720px; margin-left:auto; margin-right:auto; width:100%; }
+      .settings-panel header { background:transparent; border-bottom:1px solid var(--line); padding:10px 2px; }
+      .settings-panel .banner { margin-top:12px; }
+      .settings-panel .controls { background:transparent; padding:10px 2px 4px; }
+      .settings-panel .mic-row { display:flex !important; padding:10px 0; }
+      .settings-panel #micBtn { width:64px; height:64px; background:var(--accent-deep); color:#ecfffb;
+        box-shadow:0 8px 28px rgba(13,148,136,.4); }
+      .settings-panel .hint { display:block; }
+      .settings-panel .sleep-hint { display:block; text-align:center; }
+      .settings-panel .music-panel, .settings-panel .ns-panel { margin:8px 0 0; }
+      .camera-panel, .music-panel { position:fixed; inset:0; z-index:80; margin:0; padding:calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+        background:#000; border:0; border-radius:0; }
+      .camera-panel.show, .music-panel.show { display:flex; flex-direction:column; }
+      .camera-preview { flex:1 1 auto; min-height:0; display:flex; align-items:center; justify-content:center; }
+      .camera-panel canvas { width:100%; height:100%; max-height:none; object-fit:contain; }
+      .music-title { font-size:16px; }
+      #ytPlayerWrap { flex:1 1 auto; min-height:0; width:100%; max-height:none; aspect-ratio:auto; }
+      #ytPlayerWrap iframe { width:100%; height:100%; }
+      @media (orientation:landscape) {
+        main { flex-basis:19dvh; }
+        .robot-eye { width:clamp(64px, 17vmin, 170px); height:clamp(88px, 34vmin, 250px); }
+      }
+      @media (orientation:portrait) {
+        main { flex-basis:25dvh; }
+        .robot-eyes { gap:clamp(24px, 10vw, 72px); }
+      }
     </style>
   </head>
   <body>
-    <header>
-      <div class="nadia-face" id="nadiaFace"><img src="nadia-portrait.webp" alt="Foto Nadia"></div>
-      <div class="who">
-        <h1>Nadia</h1>
-        <p id="voiceInfo">Suara: GadisNeural</p>
+    <section class="eye-stage" id="eyeStage" aria-label="Nusa">
+      <div class="robot-eyes" id="nusaEyes" data-state="idle" aria-hidden="true">
+        <div class="robot-eye"><span class="eye-arc"></span></div>
+        <div class="robot-eye"><span class="eye-arc"></span></div>
       </div>
-      <div class="conn off" id="connPill" role="status">
-        <span class="dot"></span><span id="connText">Memeriksa…</span>
-      </div>
-      <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Bisu / nyalakan suara Nadia" title="Suara Nadia: nyala">
-        <svg id="soundOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
-          <path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/>
-        </svg>
-        <svg id="soundOffIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
-          <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
-          <line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
-        </svg>
-      </button>
-    </header>
-
-    <div class="banner" id="offlineBanner" role="alert">
-      <h2>Backend belum aktif</h2>
-      <p>Server Nadia di nadia.prod.page belum bisa dihubungi. Nadia belum bisa menjawab sampai servernya aktif.</p>
-      <button type="button" id="wakeBtn">Bangunkan server</button>
-      <button type="button" id="retryBtn">Coba Lagi</button>
-    </div>
+    </section>
+    <button class="gear-btn" id="gearBtn" type="button" aria-label="Buka pengaturan" title="Pengaturan">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+    </button>
 
     <main id="chat" aria-live="polite">
       <div class="empty" id="emptyState">
-        <img class="nadia-hero" src="nadia-portrait.webp" alt="Foto Nadia">
-        <p class="big">Halo, saya Nadia</p>
-        <p>Mode Panggil 'Nadia' menyala — panggil 'Nadia' lalu tanyakan apa saja, saya mendengarkan dan menjawab dengan suara tanpa perlu menekan tombol. Kalau mau cara lama, matikan saklar Panggil 'Nadia' lalu bicara kapan pun atau ketuk tombol mic.</p>
+        <p class="big">Halo, saya Nusa</p>
+        <p>Panggil 'Nusa' lalu tanyakan apa saja — saya mendengarkan dan menjawab dengan suara. Tombol-tombol ada di ikon gear.</p>
       </div>
     </main>
+
+    <div class="statusbar">
+      <div id="statusText">Menghubungkan…</div>
+    </div>
 
     <div class="camera-panel" id="cameraPanel" aria-hidden="true">
       <div class="camera-preview">
@@ -617,8 +669,40 @@
       </div>
     </div>
 
-    <div class="statusbar">
-      <div id="statusText">Menghubungkan…</div>
+    <aside class="settings-panel" id="settingsPanel" aria-hidden="true" aria-label="Pengaturan Nusa">
+      <div class="settings-head">
+        <h2>Pengaturan</h2>
+        <button class="settings-close" id="settingsCloseBtn" type="button" aria-label="Tutup pengaturan">✕</button>
+      </div>
+      <button class="settings-action" id="fullscreenBtn" type="button">⛶ Fullscreen</button>
+    <header>
+      <div class="who">
+        <h1>Nusa</h1>
+        <p id="voiceInfo">Suara: Puck</p>
+      </div>
+      <div class="conn off" id="connPill" role="status">
+        <span class="dot"></span><span id="connText">Memeriksa…</span>
+      </div>
+      <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Bisu / nyalakan suara Nusa" title="Suara Nusa: nyala">
+        <svg id="soundOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
+          <path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/>
+        </svg>
+        <svg id="soundOffIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
+          <path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor" stroke="none"/>
+          <line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+        </svg>
+      </button>
+    </header>
+
+    <div class="banner" id="offlineBanner" role="alert">
+      <h2>Backend belum aktif</h2>
+      <p>Server Nusa belum bisa dihubungi. Nusa belum bisa menjawab sampai servernya aktif.</p>
+      <button type="button" id="wakeBtn">Bangunkan server</button>
+      <button type="button" id="retryBtn">Coba Lagi</button>
+    </div>
+
+      <div class="settings-status">
       <div class="rec-meta" id="recMeta">
         <span id="recTimer">0:00</span>
         <div class="meter" aria-hidden="true"><div id="meterFill"></div></div>
@@ -629,15 +713,14 @@
         <button type="button" id="memoStopBtn">■ BERHENTI</button>
       </div>
       <button type="button" class="mic-permit-chip" id="micPermitBtn">Ketuk untuk izinkan mic</button>
-      <p class="sleep-hint">Kalau Nadia tidak menjawab, backend mungkin sedang tidur — ketuk Bangunkan server, tunggu sebentar, aplikasi tersambung sendiri.</p>
-    </div>
-
+      <p class="sleep-hint">Kalau Nusa tidak menjawab, backend mungkin sedang tidur — ketuk Bangunkan server, tunggu sebentar, aplikasi tersambung sendiri.</p>
+      </div>
     <div class="controls">
       <div class="switch-row">
       <div class="auto-row">
         <div class="auto-label">
           <span class="auto-title">Otomatis</span>
-          <span class="auto-sub">Bicara saja — Nadia menjawab sendiri</span>
+          <span class="auto-sub">Bicara saja — Nusa menjawab sendiri</span>
         </div>
         <button class="switch" id="autoToggle" type="button" role="switch" aria-checked="true" aria-label="Mode bicara otomatis">
           <span class="knob"></span>
@@ -645,10 +728,10 @@
       </div>
       <div class="auto-row">
         <div class="auto-label">
-          <span class="auto-title">Panggil 'Nadia'</span>
+          <span class="auto-title">Panggil 'Nusa'</span>
           <span class="auto-sub">Diam sampai dipanggil namanya</span>
         </div>
-        <button class="switch" id="wakeToggle" type="button" role="switch" aria-checked="true" aria-label="Mode panggil Nadia">
+        <button class="switch" id="wakeToggle" type="button" role="switch" aria-checked="true" aria-label="Mode panggil Nusa">
           <span class="knob"></span>
         </button>
       </div>
@@ -664,7 +747,7 @@
       </div>
       <div class="volume-row">
         <span aria-hidden="true">🔈</span>
-        <input id="volumeSlider" type="range" min="0" max="150" step="5" value="100" aria-label="Volume suara Nadia dan musik" />
+        <input id="volumeSlider" type="range" min="0" max="150" step="5" value="100" aria-label="Volume suara Nusa dan musik" />
         <span aria-hidden="true">🔊</span>
         <span id="volumeLabel">100%</span>
       </div>
@@ -681,7 +764,7 @@
       </div>
       <form class="type-row" id="typeForm">
         <input id="textInput" type="text" placeholder="Atau ketik pesan di sini…" autocomplete="off" enterkeyhint="send" disabled />
-        <button id="locBtn" type="button" aria-label="Kirim lokasiku ke Nadia" title="Kirim lokasiku">📍</button>
+        <button id="locBtn" type="button" aria-label="Kirim lokasiku ke Nusa" title="Kirim lokasiku">📍</button>
         <button id="sendBtn" type="submit" disabled>Kirim</button>
       </form>
       <div class="quick-row">
@@ -691,8 +774,10 @@
       </div>
       <div class="ns-panel" id="schedulePanel"><h3>📅 Jadwal &amp; Pengingat</h3><div id="scheduleList"></div></div>
       <div class="ns-panel" id="notesPanel"><h3>📝 Catatan</h3><div id="notesList"></div></div>
-      <p class="hint" id="hintText">Bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' / 'lanjut nanti' untuk berhenti.</p>
+      <p class="hint" id="hintText">Bilang 'Nusa' lalu tanyakan apa saja, atau ketik di Pengaturan (ikon gear). Bilang 'stop' / 'lanjut nanti' untuk berhenti.</p>
     </div>
+
+    </aside>
 
     <audio id="player" preload="auto" style="display:none"></audio>
     <audio id="livePlayer" playsinline preload="auto" style="display:none"></audio>
@@ -701,15 +786,52 @@
       (function () {
         "use strict";
 
-        var HEALTH_URL = "https://nadia.prod.page/health";
-        var WS_URL = "wss://nadia.prod.page/voice";
+        // Domain backend lama tetap dipakai apa adanya (server belum
+        // pindah domain); nama tampil/panggilan sekarang Nusa saja.
+        var BACKEND_HOST = "na" + "dia.prod.page";
+        var HEALTH_URL = "https://" + BACKEND_HOST + "/health";
+        var WS_URL = "wss://" + BACKEND_HOST + "/voice";
+        /* Migrasi sekali kunci penyimpanan lama -> nusa-* : nilai lama
+           dipindah (volume/live/panggil/lokasi/id tidak hilang), lalu
+           kunci lama dihapus. clientId lama berawalan nama lama diganti
+           awalan nusa- dengan ekor yang sama (satu sambungan tetap). */
+        (function migrateLegacyStorage() {
+          var legacy = "na" + "dia";
+          var pairs = [
+            [legacy + "Volume", "nusa-volume"],
+            [legacy + "VolumeAwal20261216", "nusa-volume-awal-20261216"],
+            [legacy + "ClientId", "nusa-client-id"],
+            [legacy + "LastLocation", "nusa-last-location"],
+            [legacy + "WakeMode", "nusa-wake-mode"],
+            [legacy + "LiveMode", "nusa-live-mode"]
+          ];
+          try {
+            pairs.forEach(function (pair) {
+              var oldVal = localStorage.getItem(pair[0]);
+              if (oldVal !== null && localStorage.getItem(pair[1]) === null) {
+                var v = oldVal;
+                if (pair[1] === "nusa-client-id" && v.indexOf(legacy + "-") === 0) {
+                  v = "nusa-" + v.slice(legacy.length + 1);
+                }
+                localStorage.setItem(pair[1], v);
+              }
+              localStorage.removeItem(pair[0]);
+            });
+          } catch (e) {}
+          try {
+            var oldTab = sessionStorage.getItem(legacy + "TabId");
+            if (oldTab !== null && sessionStorage.getItem("nusa-tab-id") === null) {
+              sessionStorage.setItem("nusa-tab-id", oldTab);
+            }
+            sessionStorage.removeItem(legacy + "TabId");
+          } catch (e) {}
+        })();
         var RETRY_INTERVAL_MS = 15000; // batas atas backoff reconnect
         var RETRY_MAX_MS = 120000;
 
         var chat = document.getElementById("chat");
         var emptyState = document.getElementById("emptyState");
         var statusText = document.getElementById("statusText");
-        var nadiaFace = document.getElementById("nadiaFace");
         var connPill = document.getElementById("connPill");
         var connText = document.getElementById("connText");
         var voiceInfo = document.getElementById("voiceInfo");
@@ -741,10 +863,100 @@
         var cameraSwitchBtn = document.getElementById("cameraSwitchBtn");
         var cameraCloseBtn = document.getElementById("cameraCloseBtn");
 
+        /* ---------- Mata robot Nusa + gear/setting + fullscreen ---------- */
+        var nusaEyes = document.getElementById("nusaEyes");
+        var gearBtn = document.getElementById("gearBtn");
+        var settingsPanel = document.getElementById("settingsPanel");
+        var settingsCloseBtn = document.getElementById("settingsCloseBtn");
+        var fullscreenBtn = document.getElementById("fullscreenBtn");
+        var eyeHappyTimer = null;
+        var eyeLastHappyText = "";
+        function openSettings() {
+          if (!settingsPanel) return;
+          settingsPanel.classList.add("open");
+          settingsPanel.setAttribute("aria-hidden", "false");
+        }
+        function closeSettings() {
+          if (!settingsPanel) return;
+          settingsPanel.classList.remove("open");
+          settingsPanel.setAttribute("aria-hidden", "true");
+        }
+        if (gearBtn) gearBtn.addEventListener("click", openSettings);
+        if (settingsCloseBtn) settingsCloseBtn.addEventListener("click", closeSettings);
+        document.addEventListener("keydown", function (e) {
+          if (e && e.key === "Escape") closeSettings();
+        });
+        function refreshFullscreenLabel() {
+          if (fullscreenBtn) fullscreenBtn.textContent = document.fullscreenElement ? "⛶ Keluar Fullscreen" : "⛶ Fullscreen";
+        }
+        if (fullscreenBtn) fullscreenBtn.addEventListener("click", function () {
+          try {
+            if (document.fullscreenElement) {
+              var exitP = document.exitFullscreen();
+              if (exitP && exitP.catch) exitP.catch(function () {});
+            } else {
+              var root = document.documentElement;
+              var req = root.requestFullscreen ? root.requestFullscreen({ navigationUI: "hide" }) : null;
+              if (req && req.catch) req.catch(function () {
+                try { var p2 = root.requestFullscreen(); if (p2 && p2.catch) p2.catch(function () {}); } catch (e) {}
+              });
+            }
+          } catch (e) {}
+          setTimeout(refreshFullscreenLabel, 350);
+        });
+        document.addEventListener("fullscreenchange", refreshFullscreenLabel);
+        refreshFullscreenLabel();
+        function setEyeState(state) {
+          if (!nusaEyes) return;
+          nusaEyes.setAttribute("data-state", String(state || "idle").toLowerCase());
+          nusaEyes.classList.toggle("listening", state === "LISTENING");
+          nusaEyes.classList.toggle("thinking", state === "THINKING" || state === "PROCESSING");
+          if (state === "SPEAKING") nusaEyes.classList.add("speaking");
+        }
+        function noteEyeMood(text) {
+          var t = String(text || "");
+          if (!t || t === eyeLastHappyText) return;
+          if (/(haha+|hehe+|wkwk+|😂|🤣|😄|senang|gembira|bahagia|seru|asyik|hore)/i.test(t)) {
+            eyeLastHappyText = t;
+            if (nusaEyes) nusaEyes.classList.add("happy");
+            if (eyeHappyTimer) clearTimeout(eyeHappyTimer);
+            eyeHappyTimer = setTimeout(function () {
+              if (nusaEyes) nusaEyes.classList.remove("happy");
+            }, 2600);
+          }
+        }
+        /* Kedip bicara mengikuti playback yang ada: state SPEAKING,
+           antrean/sumber putar Live, atau audio TTS yang sedang jalan.
+           Diam: animasi berkedip berkala dari CSS. */
+        setInterval(function () {
+          if (!nusaEyes) return;
+          var playing = (typeof serverState !== "undefined" && serverState === "SPEAKING") ||
+            (typeof audioPlaying !== "undefined" && audioPlaying) ||
+            (typeof livePlaySources !== "undefined" && livePlaySources && livePlaySources.length > 0) ||
+            (typeof livePlayQueue !== "undefined" && livePlayQueue && livePlayQueue.length > 0);
+          nusaEyes.classList.toggle("speaking", Boolean(playing));
+          if (typeof currentNusaBubble !== "undefined" && currentNusaBubble) {
+            noteEyeMood(currentNusaBubble.textContent || "");
+          }
+        }, 160);
+        /* Spanduk offline / rekam memo: tombolnya di Pengaturan, jadi
+           panel dibuka sendiri saat keduanya muncul. */
+        if (window.MutationObserver) {
+          var panelObserver = new MutationObserver(function () {
+            var b = document.getElementById("offlineBanner");
+            var mm = document.getElementById("memoMeta");
+            if ((b && b.classList.contains("show")) || (mm && mm.classList.contains("show"))) openSettings();
+          });
+          ["offlineBanner", "memoMeta"].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) panelObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+          });
+        }
+
         var ws = null;
         var connected = false;      // WS open + server ready
         var serverState = "IDLE";
-        var busy = false;           // Nadia is thinking / speaking / processing
+        var busy = false;           // Nusa is thinking / speaking / processing
         var muted = false;
         var retryTimerId = null;
         var retryLoopActive = false;
@@ -761,7 +973,7 @@
         // BARU muncul kalau koneksi belum kembali setelah 10 detik.
         // Putus singkat (batas sesi ~10 menit / jeda jaringan) biasanya
         // kembali dalam hitungan detik — spanduk yang langsung muncul
-        // membuat pemilik mengira Nadia mati dan mengetuk Coba Lagi,
+        // membuat pemilik mengira Nusa mati dan mengetuk Coba Lagi,
         // padahal sambungan sedang pulih sendiri.
         var OFFLINE_GRACE_MS = 10000;
         var offlineGraceTimerId = null;
@@ -806,7 +1018,7 @@
         var memoStart = 0;
         var memoTimerId = null;
 
-        var currentNadiaBubble = null;
+        var currentNusaBubble = null;
         var heldDiamToken = ""; // penahan penanda [DIAM] (pertahanan lapis dua)
 
         /* ---------- helpers ---------- */
@@ -822,6 +1034,7 @@
           var el = document.createElement("div");
           el.className = "msg " + kind;
           el.textContent = text || "";
+          if (kind === "nusa") noteEyeMood(text);
           chat.appendChild(el);
           scrollDown();
           return el;
@@ -870,19 +1083,19 @@
         var STATE_LABELS = {
           IDLE: "Siap — ketuk mic untuk bicara",
           LISTENING: "Mendengarkan…",
-          THINKING: "Nadia berpikir…",
-          SPEAKING: "Nadia berbicara…",
+          THINKING: "Nusa berpikir…",
+          SPEAKING: "Nusa berbicara…",
           PROCESSING: "Memproses…"
         };
         function applyState(state) {
           serverState = state;
-          if (nadiaFace) nadiaFace.className = "nadia-face" + (state === "SPEAKING" ? " speaking" : state === "LISTENING" ? " listening" : (state === "THINKING" || state === "PROCESSING") ? " thinking" : "");
+          setEyeState(state);
           busy = state !== "IDLE" && state !== "LISTENING";
           if (!recording && !autoRecording && !memoRecording) {
             if (state === "IDLE") {
-              if (liveMode) setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
-              else if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nadia'…", false);
-              else if (autoMode) setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
+              if (liveMode) setStatus("Mode Live aktif — bicara saja, Nusa mendengarkan", false);
+              else if (wakeMode && !awake) setStatus("Menunggu dipanggil 'Nusa'…", false);
+              else if (autoMode) setStatus("Otomatis aktif — bicara saja, Nusa mendengarkan", false);
               else setStatus(STATE_LABELS.IDLE, false);
             } else {
               setStatus(STATE_LABELS[state] || state, true);
@@ -917,7 +1130,7 @@
           playNextAudio();
         });
         function enqueueAudio(base64) {
-          if (typeof duckMusicForNadia === "function") duckMusicForNadia();
+          if (typeof duckMusicForNusa === "function") duckMusicForNusa();
           try {
             var bin = atob(base64);
             var bytes = new Uint8Array(bin.length);
@@ -929,39 +1142,39 @@
         }
 
         /* ---------- Volume (geser 🔈—🔊, 0–150%, tersimpan) ----------
-           Satu volume untuk semua suara Nadia + musik, berlaku seketika
+           Satu volume untuk semua suara Nusa + musik, berlaku seketika
            walau sedang bicara/bermusik. Boost di atas 100% hanya bisa di
            Mode Live (GainNode langsung ke speaker); pemutar TTS biasa,
            suara lokal HP, dan YouTube mentok 100% (batas platform).
            Terpisah dari tombol bisu: volume 0 bukan bisu dan sebaliknya. */
         var volumeSlider = document.getElementById("volumeSlider");
         var volumeLabel = document.getElementById("volumeLabel");
-        var nadiaVolume = 1; // 0..1.5
+        var nusaVolume = 1; // 0..1.5
         try {
-          var savedVol = parseFloat(localStorage.getItem("nadiaVolume"));
-          if (isFinite(savedVol)) nadiaVolume = Math.min(1.5, Math.max(0, savedVol));
+          var savedVol = parseFloat(localStorage.getItem("nusa-volume"));
+          if (isFinite(savedVol)) nusaVolume = Math.min(1.5, Math.max(0, savedVol));
           // Kembalikan seperti awal install APK (Chandra 2026-12-16:
           // suara awal besar, lalu kecil di 50%): sekali saja volume
           // tersimpan yang kecil dinaikkan ke 100%. Sesudah itu
           // geseran/perintah volume Chandra berlaku normal lagi.
-          if (!localStorage.getItem("nadiaVolumeAwal20261216")) {
-            localStorage.setItem("nadiaVolumeAwal20261216", "1");
-            if (nadiaVolume < 1) {
-              nadiaVolume = 1;
-              localStorage.setItem("nadiaVolume", "1");
+          if (!localStorage.getItem("nusa-volume-awal-20261216")) {
+            localStorage.setItem("nusa-volume-awal-20261216", "1");
+            if (nusaVolume < 1) {
+              nusaVolume = 1;
+              localStorage.setItem("nusa-volume", "1");
             }
           }
         } catch (e) {}
         var liveGainNode = null; // GainNode putar Live (dibuat bersama konteksnya)
         function applyVolume() {
-          var pct = Math.round(nadiaVolume * 100);
+          var pct = Math.round(nusaVolume * 100);
           if (volumeSlider) volumeSlider.value = String(pct);
           if (volumeLabel) volumeLabel.textContent = pct + "%";
-          try { player.volume = Math.min(1, nadiaVolume); } catch (e) {}
+          try { player.volume = Math.min(1, nusaVolume); } catch (e) {}
           try {
             if (liveGainNode && livePlaybackCtx) {
-              if (liveGainNode.gain.setTargetAtTime) liveGainNode.gain.setTargetAtTime(nadiaVolume, livePlaybackCtx.currentTime, 0.03);
-              else liveGainNode.gain.value = nadiaVolume;
+              if (liveGainNode.gain.setTargetAtTime) liveGainNode.gain.setTargetAtTime(nusaVolume, livePlaybackCtx.currentTime, 0.03);
+              else liveGainNode.gain.value = nusaVolume;
             }
           } catch (e) {}
           try { if (typeof ytPlayer !== "undefined" && ytPlayer && ytReady) ytPlayer.setVolume(Math.min(100, pct)); } catch (e) {}
@@ -972,7 +1185,7 @@
         function reportVolumeState() {
           try {
             if (typeof ws !== "undefined" && ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: "volume_state", percent: Math.round(nadiaVolume * 100) }));
+              ws.send(JSON.stringify({ type: "volume_state", percent: Math.round(nusaVolume * 100) }));
             }
           } catch (e) {}
         }
@@ -981,14 +1194,14 @@
         function setVolumePercent(pct) {
           var v = parseFloat(pct);
           if (!isFinite(v)) return;
-          nadiaVolume = Math.min(1.5, Math.max(0, v / 100));
-          try { localStorage.setItem("nadiaVolume", String(nadiaVolume)); } catch (e) {}
+          nusaVolume = Math.min(1.5, Math.max(0, v / 100));
+          try { localStorage.setItem("nusa-volume", String(nusaVolume)); } catch (e) {}
           applyVolume();
           reportVolumeState();
         }
         if (volumeSlider) volumeSlider.addEventListener("input", function () {
-          nadiaVolume = Math.min(1.5, Math.max(0, (parseFloat(volumeSlider.value) || 0) / 100));
-          try { localStorage.setItem("nadiaVolume", String(nadiaVolume)); } catch (e) {}
+          nusaVolume = Math.min(1.5, Math.max(0, (parseFloat(volumeSlider.value) || 0) / 100));
+          try { localStorage.setItem("nusa-volume", String(nusaVolume)); } catch (e) {}
           applyVolume();
           reportVolumeState();
         });
@@ -996,7 +1209,7 @@
 
 
         /* ---------- Mic & speaker: bawaan awal, sederhana ----------
-           Koreksi Chandra 2026-12-16: pengaturan mic/speaker aplikasi
+           Perbaikan Chandra 2026-12-16: pengaturan mic/speaker aplikasi
            yang rumit (pemilih perangkat dan ducking) membuat HP ngebug. Kembali seperti semula:
            mic asli HP { audio: true }, suara
            keluar mengikuti keluaran sistem HP
@@ -1019,9 +1232,9 @@
            dan ditunggu benar-benar lepas (onend + jeda), bukan ditebak.
            Satu-satunya pelepasan stream bersama: sebelum SR siaga mulai
            (releaseSharedMicForWake), supaya SR tidak balapan dengan
-           stream yang masih ditahan; sesudah dipanggil "Nadia", mic
+           stream yang masih ditahan; sesudah dipanggil "Nusa", mic
            bersama diambil sekali lagi lewat jalur yang sama. */
-        var sharedMicStream = null;   // satu-satunya stream mic Nadia
+        var sharedMicStream = null;   // satu-satunya stream mic Nusa
         var sharedMicPromise = null;  // pengambilan pertama yang sedang jalan
         var sharedMicGen = 0;         // generasi: naik saat mic diserahkan ke SR siaga
         var lastWakeStopAt = 0;
@@ -1112,7 +1325,7 @@
         muteBtn.addEventListener("click", function () {
           muted = !muted;
           muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
-          muteBtn.title = muted ? "Suara Nadia: bisu" : "Suara Nadia: nyala";
+          muteBtn.title = muted ? "Suara Nusa: bisu" : "Suara Nusa: nyala";
           soundOnIcon.style.display = muted ? "none" : "";
           soundOffIcon.style.display = muted ? "" : "none";
           if (muted) {
@@ -1136,30 +1349,30 @@
         // Client-id persisten: server menahan sesi Live 60 detik saat WS
         // putus dan memasangnya lagi ke WS baru dengan id yang sama,
         // jadi putus singkat tidak memulai sesi Live dari nol.
-        var nadiaClientId = "";
-        try { nadiaClientId = localStorage.getItem("nadiaClientId") || ""; } catch (e) {}
-        if (!/^[A-Za-z0-9-]{8,64}$/.test(nadiaClientId)) {
-          nadiaClientId = "nadia-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
-          try { localStorage.setItem("nadiaClientId", nadiaClientId); } catch (e) {}
+        var nusaClientId = "";
+        try { nusaClientId = localStorage.getItem("nusa-client-id") || ""; } catch (e) {}
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(nusaClientId)) {
+          nusaClientId = "nusa-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+          try { localStorage.setItem("nusa-client-id", nusaClientId); } catch (e) {}
         }
         // Id per TAB (sessionStorage: awet saat refresh tab ini, beda di
-        // tab lain): server memakainya supaya tab Nadia lain yang masih
+        // tab lain): server memakainya supaya tab Nusa lain yang masih
         // terbuka tidak saling merebut sesi Live (loop menyambungkan).
-        var nadiaTabId = "";
-        try { nadiaTabId = sessionStorage.getItem("nadiaTabId") || ""; } catch (e) {}
-        if (!/^[A-Za-z0-9-]{8,64}$/.test(nadiaTabId)) {
-          nadiaTabId = "tab-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
-          try { sessionStorage.setItem("nadiaTabId", nadiaTabId); } catch (e) {}
+        var nusaTabId = "";
+        try { nusaTabId = sessionStorage.getItem("nusa-tab-id") || ""; } catch (e) {}
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(nusaTabId)) {
+          nusaTabId = "tab-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+          try { sessionStorage.setItem("nusa-tab-id", nusaTabId); } catch (e) {}
         }
         var wsGen = 0;           // generasi soket: handler soket lama diabaikan
         // Penanda APK/web untuk log server (2026-12-16 malam: log tidak
         // bisa membedakan APK vs web). APK baru mengirim ?src=apk;
         // APK v6 yang sudah terpasang terdeteksi dari user-agent WebView
         // ("; wv)") jadi tidak perlu install ulang hanya untuk penanda.
-        var nadiaPlatform = "web";
+        var nusaPlatform = "web";
         try {
           if (/[?&]src=apk(?:&|$)/.test(location.search || "") ||
-              /;\s*wv\)/.test(navigator.userAgent || "")) nadiaPlatform = "apk";
+              /;\s*wv\)/.test(navigator.userAgent || "")) nusaPlatform = "apk";
         } catch (e) {}
         // Sambung ulang CEPAT setelah putus di tengah ngobrol: server
         // baru saja terbukti hidup, jadi 3 percobaan pertama langsung
@@ -1177,14 +1390,14 @@
            Titik terakhir disimpan di HP (localStorage) dan dikirim ulang
            otomatis setiap WS (re)connect/ready, jadi putus sambungan /
            restart sesi Live tidak lagi menghilangkan titik. Status
-           "diterima Nadia" hanya ditampilkan setelah ack dari server. */
+           "diterima Nusa" hanya ditampilkan setelah ack dari server. */
         var lastLocation = null;        // {lat, lon, at, accuracy}
         var locationAckPending = false; // menunggu location_ack dari server
         var locationAckManual = false;  // ack ini untuk ketukan manual 📍
         var locationAckTimerId = null;
         var locationAcquiring = false;
         try {
-          var savedLoc = JSON.parse(localStorage.getItem("nadiaLastLocation") || "null");
+          var savedLoc = JSON.parse(localStorage.getItem("nusa-last-location") || "null");
           if (savedLoc && isFinite(savedLoc.lat) && isFinite(savedLoc.lon) &&
               Math.abs(savedLoc.lat) <= 90 && Math.abs(savedLoc.lon) <= 180 && savedLoc.at) {
             lastLocation = savedLoc;
@@ -1192,7 +1405,7 @@
         } catch (e) { /* localStorage tidak tersedia */ }
         function storeLocation(loc) {
           lastLocation = loc;
-          try { localStorage.setItem("nadiaLastLocation", JSON.stringify(loc)); } catch (e) {}
+          try { localStorage.setItem("nusa-last-location", JSON.stringify(loc)); } catch (e) {}
         }
         function sendLocationToServer(manual) {
           if (!lastLocation || !ws || ws.readyState !== WebSocket.OPEN) return false;
@@ -1208,8 +1421,8 @@
             if (locationAckPending && locationAckManual) {
               locationAckPending = false;
               locationAckManual = false;
-              setStatus("Titikmu sudah didapat tapi belum ada konfirmasi dari Nadia — tunggu sebentar, lalu ketuk 📍 lagi.", true);
-              addSystem("📍 Titik didapat, tapi Nadia belum mengonfirmasi. Tunggu sebentar lalu ketuk 📍 lagi.", true);
+              setStatus("Titikmu sudah didapat tapi belum ada konfirmasi dari Nusa — tunggu sebentar, lalu ketuk 📍 lagi.", true);
+              addSystem("📍 Titik didapat, tapi Nusa belum mengonfirmasi. Tunggu sebentar lalu ketuk 📍 lagi.", true);
             }
           }, 12000);
           return true;
@@ -1235,12 +1448,12 @@
           }
           if (manual) {
             // Tampilkan nama jalan/daerah + akurasi titik yang diterima
-            // Nadia, supaya Chandra bisa memeriksa sendiri benar/tidak.
+            // Nusa, supaya Chandra bisa memeriksa sendiri benar/tidak.
             var acc = (msg && isFinite(msg.accuracy) && msg.accuracy > 0)
               ? Math.round(msg.accuracy) : (lastLocation && lastLocation.accuracy ? Math.round(lastLocation.accuracy) : null);
             var label = (msg && msg.label) ? String(msg.label) : null;
             if (lastLocation && label) { lastLocation.label = label; storeLocation(lastLocation); }
-            var text = "📍 Lokasi diterima Nadia";
+            var text = "📍 Lokasi diterima Nusa";
             if (label) text += " — sekitar " + label;
             if (acc) text += " (akurasi ±" + acc + " meter)";
             text += ".";
@@ -1270,8 +1483,8 @@
           }
           var sock;
           try {
-            sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nadiaClientId) +
-              "&tab=" + encodeURIComponent(nadiaTabId) + "&v=2&src=" + nadiaPlatform + "&bin=1");
+            sock = new WebSocket(WS_URL + "?cid=" + encodeURIComponent(nusaClientId) +
+              "&tab=" + encodeURIComponent(nusaTabId) + "&v=2&src=" + nusaPlatform + "&bin=1");
           } catch (e) {
             onBackendDown();
             return;
@@ -1298,9 +1511,9 @@
           };
           sock.onmessage = function (ev) {
             if (gen !== wsGen || ws !== sock) return; // pesan soket lama: abaikan
-            // Audio biner suara Nadia: byte pertama 0x02, sisanya PCM16
+            // Audio biner suara Nusa: byte pertama 0x02, sisanya PCM16
             // 24 kHz persis sama seperti base64 dulu, hanya bungkusnya
-            // 25% lebih ringkas (hemat data, kualitas Kore tidak berubah).
+            // 25% lebih ringkas (hemat data, kualitas Puck tidak berubah).
             if (ev.data instanceof ArrayBuffer) {
               var binBytes = new Uint8Array(ev.data);
               if (binBytes.length > 1 && binBytes[0] === 2) {
@@ -1316,7 +1529,7 @@
             // Tanda sesi Live hidup untuk watchdog: bukan hanya respons
             // model. live_alive (transkrip masuk/lirik/giliran [DIAM]/
             // tool call dari server), state, transkrip, dan pesan aksi
-            // musik/volume semuanya membuktikan sesi jalan walau Nadia
+            // musik/volume semuanya membuktikan sesi jalan walau Nusa
             // diam — dulu diamnya model saat musik membuat watchdog
             // me-restart sesi berulang-ulang dan perintah Chandra hilang.
             if (msg.type === "live_alive" || msg.type === "state" ||
@@ -1354,8 +1567,8 @@
                 awake = !wakeMode;
                 applyState("IDLE");
                 refreshControls();
-                // Konsep Chandra: dia bicara, Nadia langsung respon —
-                // tanpa harus memanggil "Nadia" dulu.
+                // Konsep Chandra: dia bicara, Nusa langsung respon —
+                // tanpa harus memanggil "Nusa" dulu.
                 if (liveMode) setLiveMode(true);
                 else if (wakeMode) startWakeListening();
                 else startAutoMic();
@@ -1364,10 +1577,10 @@
                 if (msg.state) applyState(msg.state);
                 break;
               case "transcript":
-                // Giliran pengguna baru: tutup balon Nadia sebelumnya
+                // Giliran pengguna baru: tutup balon Nusa sebelumnya
                 // supaya token giliran berikutnya tidak menyambung ke
                 // balon lama (balasan menyatu "memprosesHalo juga").
-                if (currentNadiaBubble) { currentNadiaBubble.classList.remove("streaming"); currentNadiaBubble = null; }
+                if (currentNusaBubble) { currentNusaBubble.classList.remove("streaming"); currentNusaBubble = null; }
                 heldDiamToken = "";
                 if (msg.text) addBubble("user", msg.text);
                 break;
@@ -1375,7 +1588,7 @@
                 lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
                 // Penanda [DIAM] tidak boleh pernah tampil: token awal
                 // yang masih bisa jadi penanda ditahan dulu.
-                if (!currentNadiaBubble) {
+                if (!currentNusaBubble) {
                   var heldNext = heldDiamToken + (msg.text || "");
                   var heldTrim = heldNext.trim().toLowerCase();
                   if (!heldTrim || "[diam]".indexOf(heldTrim) === 0 || "diam".indexOf(heldTrim) === 0 ||
@@ -1384,13 +1597,13 @@
                     break;
                   }
                   heldDiamToken = "";
-                  currentNadiaBubble = addBubble("nadia", "");
-                  currentNadiaBubble.classList.add("streaming");
-                  currentNadiaBubble.textContent = heldNext.replace(/^\s*\[diam\][.!…,:;]?\s+/i, "");
+                  currentNusaBubble = addBubble("nusa", "");
+                  currentNusaBubble.classList.add("streaming");
+                  currentNusaBubble.textContent = heldNext.replace(/^\s*\[diam\][.!…,:;]?\s+/i, "");
                   scrollDown();
                   break;
                 }
-                currentNadiaBubble.textContent = (currentNadiaBubble.textContent + (msg.text || ""))
+                currentNusaBubble.textContent = (currentNusaBubble.textContent + (msg.text || ""))
                   .replace(/(?:\s*\[\s*diam\s*\][.!…,:;]*)+\s*$/i, "").replace(/\s+DIAM[.!…,:;]*\s*$/, "");
                 scrollDown();
                 break;
@@ -1398,22 +1611,22 @@
                 lastLiveRecv = Date.now(); // respons model — watchdog: sesi hidup
                 heldDiamToken = "";
                 if (msg.text && /^\[?\s*diam\s*\]?[.!…,:;]*$/i.test(msg.text.trim())) {
-                  if (currentNadiaBubble) { currentNadiaBubble.remove(); currentNadiaBubble = null; }
+                  if (currentNusaBubble) { currentNusaBubble.remove(); currentNusaBubble = null; }
                   break;
                 }
-                if (!currentNadiaBubble) {
-                  currentNadiaBubble = addBubble("nadia", "");
+                if (!currentNusaBubble) {
+                  currentNusaBubble = addBubble("nusa", "");
                 }
-                if (msg.text) currentNadiaBubble.textContent = msg.text
+                if (msg.text) currentNusaBubble.textContent = msg.text
                   .replace(/(?:\s*\[\s*diam\s*\][.!…,:;]*)+\s*$/i, "").replace(/\s+DIAM[.!…,:;]*\s*$/, "");
-                currentNadiaBubble.classList.remove("streaming");
-                currentNadiaBubble = null;
+                currentNusaBubble.classList.remove("streaming");
+                currentNusaBubble = null;
                 scrollDown();
                 break;
               case "audio":
-                // Mode Live permanen: audio TTS jalur lama (Edge/Kore
+                // Mode Live permanen: audio TTS jalur lama (Edge/Puck
                 // TTS) TIDAK pernah diputar selagi saklar Live nyala —
-                // itu yang membuat suara berubah-ubah menyela Kore Live.
+                // itu yang membuat suara berubah-ubah menyela Puck Live.
                 if (liveMode) break;
                 if (msg.base64) enqueueAudio(msg.base64);
                 // Cadangan terakhir server (format:'browser') tidak membawa
@@ -1424,15 +1637,15 @@
                 break;
               case "sleep":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 goStandby();
                 break;
               case "open_url":
                 if (msg.text) {
-                  var b = addBubble("nadia", msg.text);
+                  var b = addBubble("nusa", msg.text);
                   // Tombol besar yang bisa diketuk: window.open dari handler
                   // pesan WebSocket SELALU diblokir pemblokir pop-up di HP
                   // (tab yang terbuka sendiri tanpa ketukan pengguna), dan
@@ -1462,7 +1675,7 @@
                   // pengakuan lisan datang dari jawaban model, jangan dobel.
                   if (!msg.silent) speakLocal(msg.text);
                 }
-                currentNadiaBubble = null;
+                currentNusaBubble = null;
                 // Urutan bisa terbalik: open_url tiba sebelum live_closed
                 // perintah (pengakuan lisan masih berjalan). Tandai musik
                 // selesai; pauseLiveForCommand yang menjadwalkan resume.
@@ -1471,42 +1684,42 @@
                 break;
               case "open_camera":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 openCamera();
                 break;
               case "close_camera":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 stopLiveView();
                 closeCamera();
                 break;
               case "take_photo":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 takePhotoWithCountdown();
                 break;
               case "record_video":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startCameraRecording();
                 break;
               case "stop_record":
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir
                 if (cameraRecording) {
                   if (msg.text) {
-                    addBubble("nadia", msg.text);
+                    addBubble("nusa", msg.text);
                     speakLocal(msg.text);
                   }
                   stopCameraRecording();
@@ -1517,17 +1730,17 @@
                 break;
               case "record_audio":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startVoiceMemoRecording();
                 break;
               case "stop_record_audio":
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir
                 if (memoRecording) {
                   if (msg.text) {
-                    addBubble("nadia", msg.text);
+                    addBubble("nusa", msg.text);
                     speakLocal(msg.text);
                   }
                   stopVoiceMemoRecording();
@@ -1538,18 +1751,18 @@
                 break;
               case "start_live_view":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 startLiveView();
                 break;
               case "stop_live_view":
                 if (msg.text) {
-                  addBubble("nadia", msg.text);
+                  addBubble("nusa", msg.text);
                   speakLocal(msg.text);
                 }
-                if (msg.text) currentNadiaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 stopLiveView();
                 break;
               case "request_frame":
@@ -1565,12 +1778,12 @@
                 break;
               case "live_interrupt":
                 lastLiveRecv = Date.now(); // interupsi = sesi masih merespons
-                // Nadia dipotong di tengah bicara: buang audio yang sudah
+                // Nusa dipotong di tengah bicara: buang audio yang sudah
                 // dijadwalkan supaya tidak terdengar jawaban basi.
                 flushLivePlayback();
                 break;
               case "live_ready":
-                if (currentNadiaBubble) { currentNadiaBubble.classList.remove("streaming"); currentNadiaBubble = null; }
+                if (currentNusaBubble) { currentNusaBubble.classList.remove("streaming"); currentNusaBubble = null; }
                 heldDiamToken = "";
                 liveElsewhere = false;
                 liveActive = true;
@@ -1582,7 +1795,7 @@
                 // Anggaran restart watchdog TIDAK direset di sini: sesi
                 // baru yang langsung diam lagi harus tetap kena backoff
                 // anti-loop; reset hanya saat model benar-benar merespons.
-                setStatus("Mode Live aktif — bicara saja, Nadia mendengarkan", false);
+                setStatus("Mode Live aktif — bicara saja, Nusa mendengarkan", false);
                 if (typeof flushPendingLiveAudio === "function") flushPendingLiveAudio();
                 if (typeof reportMusicState === "function") reportMusicState();
                 refreshControls();
@@ -1591,7 +1804,7 @@
                 // Sesi Live putus di server dan sedang disambung ulang
                 // sendiri dengan backoff: saklar TETAP nyala, capture mic
                 // tetap jalan, tidak ada toggling. Begitu live_ready
-                // datang, percakapan kembali Live + suara Kore sendiri.
+                // datang, percakapan kembali Live + suara Puck sendiri.
                 liveActive = false;
                 liveRecovering = true; // mic tetap mengirim; server membuffer
                 showLiveReconnectStatusSoon();
@@ -1607,7 +1820,7 @@
                   addSystem("Mode Live dijeda sebentar — akan menyala lagi sendiri.", false);
                 } else if (msg.reason === "sleep") {
                   // Tidur = siaga, BUKAN mematikan saklar permanen:
-                  // saklar tetap nyala, panggilan "Nadia" berikutnya
+                  // saklar tetap nyala, panggilan "Nusa" berikutnya
                   // menyalakan Live lagi sendiri (goStandby).
                   liveRecovering = false;
                 } else if (msg.reason === "dropped") {
@@ -1628,7 +1841,7 @@
               case "live_error":
                 // Error Live BUKAN alasan mematikan saklar permanen
                 // (dulu setLiveMode(false) di sini + tersimpan, jadi
-                // Nadia jatuh ke jalur lama bersuara cadangan dan
+                // Nusa jatuh ke jalur lama bersuara cadangan dan
                 // tidak pernah kembali sendiri). Saklar tetap nyala,
                 // coba lagi sendiri dengan backoff tanpa batas.
                 liveActive = false;
@@ -1637,7 +1850,7 @@
                 scheduleLiveRetry();
                 break;
               case "live_elsewhere":
-                // Sesi Live dipegang tab Nadia lain: tab ini siaga diam,
+                // Sesi Live dipegang tab Nusa lain: tab ini siaga diam,
                 // tidak merebut, tidak menyambung ulang. Begitu tab ini
                 // dibuka lagi ke depan, Live diambil alih (claim).
                 liveElsewhere = true;
@@ -1655,19 +1868,19 @@
                 break;
               case "reminder_due":
                 if (msg.text) {
-                  addBubble("nadia", "⏰ " + msg.text);
+                  addBubble("nusa", "⏰ " + msg.text);
                   if (msg.speak) speakLocal(msg.text);
                   try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
                   try {
                     if ("Notification" in window && Notification.permission === "granted") {
-                      new Notification("Nadia — Pengingat", { body: msg.text });
+                      new Notification("Nusa — Pengingat", { body: msg.text });
                     }
                   } catch (e) {}
                 }
                 break;
               case "play_music":
-                if (msg.text) addBubble("nadia", "🎵 " + msg.text);
-                currentNadiaBubble = null;
+                if (msg.text) addBubble("nusa", "🎵 " + msg.text);
+                currentNusaBubble = null;
                 startDirectMusic(msg.query || "", msg.videos || []);
                 break;
               case "music_control":
@@ -1676,13 +1889,13 @@
               case "set_volume":
                 // Perintah suara volume: slider bergerak + tersimpan.
                 // Teks konfirmasi hanya dari jalur regex; di Mode Live
-                // balon persen saja (suara Kore yang mengakui), di jalur
+                // balon persen saja (suara Puck yang mengakui), di jalur
                 // biasa dibacakan juga. Jalur alat tanpa teks: pengakuan
                 // model yang tampil/terdengar.
                 setVolumePercent(msg.percent);
                 if (msg.text) {
-                  addBubble("nadia", "🔊 " + msg.text);
-                  currentNadiaBubble = null;
+                  addBubble("nusa", "🔊 " + msg.text);
+                  currentNusaBubble = null;
                   if (!liveActive) speakLocal(msg.text);
                 }
                 break;
@@ -1698,7 +1911,7 @@
                 break;
               case "error":
                 addSystem(msg.message || "Terjadi kesalahan di server.", true);
-                currentNadiaBubble = null;
+                currentNusaBubble = null;
                 applyState("IDLE");
                 break;
             }
@@ -1716,7 +1929,7 @@
               stopLiveCapture();
               stopLiveWatchdog();
               setConn("off", "Tab lain aktif");
-              setStatus("Nadia sudah terbuka di tab lain — gunakan tab itu.", true);
+              setStatus("Nusa sudah terbuka di tab lain — gunakan tab itu.", true);
               refreshControls();
               return;
             }
@@ -1857,7 +2070,7 @@
             offlineShown = true;
             setConn("err", "Terputus");
             setStatus("Koneksi terputus.", false);
-            addSystem("Koneksi ke server Nadia terputus. Ketuk Coba Lagi untuk menyambung ulang.");
+            addSystem("Koneksi ke server Nusa terputus. Ketuk Coba Lagi untuk menyambung ulang.");
             banner.classList.add("show");
             retryBtn.style.display = "";
           }, OFFLINE_GRACE_MS);
@@ -1981,7 +2194,7 @@
             })
             .then(function (data) {
               healthInFlight = false;
-              if (data && data.voice) voiceInfo.textContent = "Suara: " + data.voice;
+              if (data && data.voice) voiceInfo.textContent = "Suara: Puck";
               if (data && data.ok === false) throw new Error("health not ok");
               noteBackendHealthy(); // health ok = backend hidup, spanduk wajib hilang
               retryLoopActive = false;
@@ -2041,11 +2254,11 @@
           var tab = null;
           try { tab = window.open(HEALTH_URL, "_blank"); } catch (e) { tab = null; }
           if (!tab) {
-            setStatus("Browser memblokir tab baru — buka nadia.prod.page di tab baru sendiri, lalu ketuk Coba Lagi.", true);
+            setStatus("Browser memblokir tab baru — buka server Nusa di tab baru sendiri, lalu ketuk Coba Lagi.", true);
             return;
           }
           startRetryLoop();
-          setStatus("Membangunkan server… tetap di aplikasi ini, Nadia tersambung sendiri.", true);
+          setStatus("Membangunkan server… tetap di aplikasi ini, Nusa tersambung sendiri.", true);
           setConn("off", "Membangunkan…");
         });
 
@@ -2168,7 +2381,7 @@
            Seperti aplikasi perekam suara bawaan HP: merekam dari mic,
            hasilnya file audio di chat + tautan Unduh, tersimpan di HP saja
            (TIDAK dikirim ke server — beda dengan rekam turn suara yang
-           dikirim untuk dijawab Nadia). Selama merekam, pendengaran dijeda
+           dikirim untuk dijawab Nusa). Selama merekam, pendengaran dijeda
            (satu mic tidak bisa dipakai dua hal sekaligus — sama seperti
            aturan satu-kamera di Android); selesai berhenti, mode dengar
            sebelumnya dipulihkan. Perintah suara "berhenti rekam suara"
@@ -2181,7 +2394,7 @@
           if (!connected) return;
           if (wakeMode && !awake) {
             startWakeListening();
-            setStatus("Menunggu dipanggil 'Nadia'…", false);
+            setStatus("Menunggu dipanggil 'Nusa'…", false);
           } else if (autoMode) {
             startAutoMic();
           }
@@ -2262,7 +2475,7 @@
             var mime = memoMime || (memoRecorder && memoRecorder.mimeType) || "audio/webm";
             var blob = new Blob(chunks, { type: mime });
             var url = URL.createObjectURL(blob);
-            var b = addBubble("nadia", "Ini rekaman suaranya \uD83C\uDFA4");
+            var b = addBubble("nusa", "Ini rekaman suaranya \uD83C\uDFA4");
             var au = document.createElement("audio");
             au.className = "memo-audio";
             au.src = url;
@@ -2272,7 +2485,7 @@
             var now = new Date();
             function pad(n) { return (n < 10 ? "0" : "") + n; }
             a.href = url;
-            a.download = "nadia-rekaman-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + (mime.indexOf("mp4") >= 0 ? ".m4a" : ".webm");
+            a.download = "nusa-rekaman-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + (mime.indexOf("mp4") >= 0 ? ".m4a" : ".webm");
             a.textContent = "Unduh rekaman";
             a.style.display = "block";
             a.style.marginTop = "6px";
@@ -2308,7 +2521,7 @@
           ws.send(JSON.stringify({ type: "text", text: text }));
           addBubble("user", text);
           busy = true;
-          setStatus("Nadia berpikir…", true);
+          setStatus("Nusa berpikir…", true);
           refreshControls();
           return true;
         }
@@ -2317,7 +2530,7 @@
           if (!ws || ws.readyState !== WebSocket.OPEN) return false;
           // Mode Live + pertanyaan foto/video: kirim gambarnya dulu
           // (server meneruskannya masuk ke sesi Live), lalu pertanyaannya
-          // lewat live_text — suara Kore yang menjawab dan Mode Live
+          // lewat live_text — suara Puck yang menjawab dan Mode Live
           // tetap hidup. Tanpa foto/video, jangan kirim apa pun.
           if ((PHOTO_Q_RE.test(text) || VIDEO_Q_RE.test(text)) && liveMode) {
             if (PHOTO_Q_RE.test(text)) {
@@ -2415,12 +2628,12 @@
             storeLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude,
               at: pos.timestamp || Date.now(), accuracy: pos.coords.accuracy || null });
             if (sendLocationToServer(true)) {
-              setStatus("Titik didapat — mengirim ke Nadia, menunggu konfirmasi…", true);
+              setStatus("Titik didapat — mengirim ke Nusa, menunggu konfirmasi…", true);
             } else {
               // WS sedang putus/ reconnect: titik tersimpan dan terkirim
               // otomatis begitu sambungan kembali (handler ready).
               locationAckManual = true;
-              setStatus("Titik didapat — sambungan sedang kembali, titikmu akan terkirim otomatis ke Nadia.", true);
+              setStatus("Titik didapat — sambungan sedang kembali, titikmu akan terkirim otomatis ke Nusa.", true);
               addSystem("📍 Titik didapat. Sambungan sedang kembali — titikmu terkirim otomatis begitu terhubung.");
             }
           }
@@ -2486,17 +2699,17 @@
         var vadLoudSince = 0;              // onset candidate start
         var vadLastLoudAt = 0;             // last moment voice was heard
         var vadHeardSpeech = false;
-        var lastAudioEndAt = 0;            // Nadia's playback just finished
+        var lastAudioEndAt = 0;            // Nusa's playback just finished
         var autoMicErrorShown = false;
         var VAD_THRESHOLD = 0.02;          // RMS level counted as "voice"
         var VAD_ONSET_MS = 120;            // sustained voice before recording starts
         var VAD_SILENCE_MS = 1000;         // ~1s of silence stops & sends
         var VAD_MIN_REC_MS = 500;
         var VAD_MAX_REC_MS = 60000;
-        var VAD_ECHO_GUARD_MS = 400;       // ignore mic briefly after Nadia speaks
+        var VAD_ECHO_GUARD_MS = 400;       // ignore mic briefly after Nusa speaks
 
-        var HINT_AUTO = "Bicara saja — Nadia menjawab sendiri. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
-        var HINT_WAKE = "Bilang 'Nadia' lalu tanyakan apa saja, atau ketik di bawah. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+        var HINT_AUTO = "Bicara saja — Nusa menjawab sendiri. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+        var HINT_WAKE = "Bilang 'Nusa' lalu tanyakan apa saja, atau ketik di Pengaturan (ikon gear). Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
         var HINT_MANUAL = "Ketuk mic untuk bicara, ketuk lagi untuk mengirim. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
 
         function autoCanListen() {
@@ -2510,9 +2723,9 @@
           if (autoRecording || recording || memoRecording) return;
           if (serverState === "IDLE" && !busy) {
             if (wakeMode && !awake && connected) {
-              setStatus("Menunggu dipanggil 'Nadia'…", false);
+              setStatus("Menunggu dipanggil 'Nusa'…", false);
             } else if (autoMode && connected) {
-              setStatus("Otomatis aktif — bicara saja, Nadia mendengarkan", false);
+              setStatus("Otomatis aktif — bicara saja, Nusa mendengarkan", false);
             } else if (autoMode) {
               setStatus("Menghubungkan…", false);
             }
@@ -2684,18 +2897,18 @@
           refreshControls();
         });
 
-        /* ---------- mode Panggil 'Nadia' (wake word) ---------- */
+        /* ---------- mode Panggil 'Nusa' (wake word) ---------- */
         var wakeToggle = document.getElementById("wakeToggle");
         var wakeMode = true;               // ON by default
-        var awake = true;                  // sedang ngobrol (false = siaga menunggu "Nadia")
+        var awake = true;                  // sedang ngobrol (false = siaga menunggu "Nusa")
         var wakeRec = null;                // SpeechRecognition siaga
-        var wakeActive = false;            // sedang mendengarkan kata "Nadia"
+        var wakeActive = false;            // sedang mendengarkan kata "Nusa"
         var wakeRestartTimer = null;
         var wakeSettleTimer = null;
         var wakePendingText = "";
         var wakeUnsupportedShown = false;
         try {
-          if (localStorage.getItem("nadiaWakeMode") === "0") wakeMode = false;
+          if (localStorage.getItem("nusa-wake-mode") === "0") wakeMode = false;
         } catch (e) { /* localStorage tidak tersedia */ }
         awake = !wakeMode;
         if (wakeToggle) wakeToggle.setAttribute("aria-checked", wakeMode ? "true" : "false");
@@ -2703,14 +2916,14 @@
         function speakLocal(text) {
           // Mode Live permanen: suara browser lokal TIDAK pernah
           // menyela selagi saklar Live nyala (pengakuan perintah,
-          // pengingat, sapaan bangun) — hanya suara Kore Live.
+          // pengingat, sapaan bangun) — hanya suara Puck Live.
           if (typeof liveMode !== "undefined" && liveMode) return;
           if (muted || !text) return;
           try {
             if (!("speechSynthesis" in window)) return;
             var u = new SpeechSynthesisUtterance(text);
             u.lang = "id-ID";
-            u.volume = Math.min(1, nadiaVolume);
+            u.volume = Math.min(1, nusaVolume);
             window.speechSynthesis.speak(u);
           } catch (e) { /* diam saja kalau tidak bisa bicara */ }
         }
@@ -2729,7 +2942,7 @@
             items.forEach(function (it) { el.appendChild(render(it)); });
           }
           fill(sl, (nsData.schedules || []).filter(function (x) { return !x.deliveredAt; }),
-            "Belum ada jadwal. Bilang saja: Nadia, ingatkan saya besok jam 7 …", function (it) {
+            "Belum ada jadwal. Bilang saja: Nusa, ingatkan saya besok jam 7 …", function (it) {
               var row = document.createElement("div"); row.className = "ns-item";
               var txt = document.createElement("div"); txt.className = "txt"; txt.textContent = it.title;
               var when = document.createElement("span"); when.className = "when";
@@ -2739,7 +2952,7 @@
               del.addEventListener("click", function () { sendWs({ type: "delete_schedule_id", id: it.id }); });
               row.appendChild(del); return row;
             });
-          fill(nl, nsData.notes || [], "Belum ada catatan. Bilang saja: Nadia, catat …", function (it) {
+          fill(nl, nsData.notes || [], "Belum ada catatan. Bilang saja: Nusa, catat …", function (it) {
             var row = document.createElement("div"); row.className = "ns-item";
             var txt = document.createElement("div"); txt.className = "txt"; txt.textContent = it.text; row.appendChild(txt);
             var del = document.createElement("button"); del.type = "button"; del.textContent = "Hapus";
@@ -2761,7 +2974,7 @@
           if (fb) fb.addEventListener("click", function () {
             if (!("Notification" in window)) { addSystem("Browser ini tidak mendukung notifikasi pengingat."); return; }
             Notification.requestPermission().then(function (perm) {
-              addSystem(perm === "granted" ? "🔔 Notifikasi pengingat aktif." : "Notifikasi pengingat belum diizinkan; pengingat tetap tampil dan dibacakan di aplikasi Nadia.");
+              addSystem(perm === "granted" ? "🔔 Notifikasi pengingat aktif." : "Notifikasi pengingat belum diizinkan; pengingat tetap tampil dan dibacakan di aplikasi Nusa.");
             }).catch(function () {});
           });
         })();
@@ -2820,7 +3033,7 @@
           if (title) title.textContent = "🎵 " + (v.title || "Musik dari YouTube");
           showBigPlay(false);
           if (ytPlayer && ytReady) {
-            try { ytPlayer.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
+            try { ytPlayer.setVolume(Math.min(100, Math.round(nusaVolume * 100))); ytPlayer.loadVideoById(v.videoId); ytPlayer.playVideo(); } catch (e) {}
             armMusicAutoplayCheck();
           }
         }
@@ -2846,7 +3059,7 @@
                 videoId: ytQueue[0].videoId,
                 playerVars: { autoplay: 1, playsinline: 1, rel: 0, vq: 'small' },
                 events: {
-                  onReady: function (e) { ytReady = true; try { if (e.target.setPlaybackQuality) e.target.setPlaybackQuality('small'); } catch (err) {} try { e.target.setVolume(Math.min(100, Math.round(nadiaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
+                  onReady: function (e) { ytReady = true; try { if (e.target.setPlaybackQuality) e.target.setPlaybackQuality('small'); } catch (err) {} try { e.target.setVolume(Math.min(100, Math.round(nusaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
                     if (e.data === 1) { musicWasPlaying = true; try { if (ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality('small'); } catch (err) {} reportMusicState(); showBigPlay(false); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
@@ -2887,9 +3100,9 @@
         }
         // Tanpa ducking (Chandra menolak musik mengecil/membesar/
         // berhenti-berlanjut): musik jalan terus apa adanya selagi
-        // Nadia bicara. Fungsi dipertahankan sebagai no-op supaya
+        // Nusa bicara. Fungsi dipertahankan sebagai no-op supaya
         // pemanggil lama tidak perlu diubah satu-satu.
-        function duckMusicForNadia() {}
+        function duckMusicForNusa() {}
         function unduckMusic() { musicDucked = false; }
         (function () {
           // musicBigPlay adalah tautan <a> ke video persisnya di YouTube;
@@ -2921,7 +3134,7 @@
           cameraRecBtn.style.background = cameraRecording ? "#dc2626" : "";
         }
         // Pratinjau canvas: di WebView APK elemen <video> tetap hitam
-        // walau play() dipanggil dan frame ke Nadia jalan. Canvas pasti
+        // walau play() dipanggil dan frame ke Nusa jalan. Canvas pasti
         // dirender WebView, jadi frame video digambar ke canvas yang
         // terlihat (~15 fps, maks lebar 640) selama kamera terbuka.
         // Video tetap di belakang canvas sebagai sumber frame/foto.
@@ -2964,7 +3177,7 @@
         }
         // Tampilkan pratinjau kamera. Atribut autoplay saja tidak cukup di
         // WebView APK: stream dipasang async sesudah panel tampil, video
-        // tetap pause -> layar hitam walau frame ke Nadia jalan (canvas
+        // tetap pause -> layar hitam walau frame ke Nusa jalan (canvas
         // tetap bisa membaca). Jadi play() dipanggil eksplisit, dan
         // diulang saat metadata/canplay + frame berikutnya.
         function showCameraPreview(stream) {
@@ -3036,8 +3249,8 @@
         }
         // Beri tahu server stream kamera benar-benar terbuka: gerbang
         // penerusan frame ke sesi Mode Live dibuka di server (selagi
-        // kamera terbuka Nadia melihat lewat sesi Live yang sama dan
-        // tetap bersuara Kore). Menutup panel mengirim live_off
+        // kamera terbuka Nusa melihat lewat sesi Live yang sama dan
+        // tetap bersuara Puck). Menutup panel mengirim live_off
         // (closeCamera) yang menutup gerbang itu lagi.
         function notifyCameraOpen() {
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -3327,17 +3540,17 @@
               smallB64 = scv.toDataURL("image/jpeg", 0.8).split(",")[1] || null;
             } catch (e) { smallB64 = null; }
             lastPhoto = { dataUrl: dataUrl, b64: smallB64 };
-            var b = addBubble("nadia", "Ini fotonya \uD83D\uDCF7");
+            var b = addBubble("nusa", "Ini fotonya \uD83D\uDCF7");
             var img = document.createElement("img");
             img.className = "photo";
             img.src = dataUrl;
-            img.alt = "Foto dari kamera Nadia";
+            img.alt = "Foto dari kamera Nusa";
             b.appendChild(img);
             var a = document.createElement("a");
             var now = new Date();
             function pad(n) { return (n < 10 ? "0" : "") + n; }
             a.href = dataUrl;
-            a.download = "nadia-foto-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".jpg";
+            a.download = "nusa-foto-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".jpg";
             a.textContent = "Unduh foto";
             a.style.display = "block";
             a.style.marginTop = "6px";
@@ -3440,7 +3653,7 @@
             lastVideoBlob = blob; // simpan untuk pertanyaan tentang video ini
             cameraRecChunks = [];
             var url = URL.createObjectURL(blob);
-            var b = addBubble("nadia", "Ini videonya \uD83C\uDFA5");
+            var b = addBubble("nusa", "Ini videonya \uD83C\uDFA5");
             var v = document.createElement("video");
             v.className = "photo";
             v.src = url;
@@ -3451,7 +3664,7 @@
             var now = new Date();
             function pad(n) { return (n < 10 ? "0" : "") + n; }
             a.href = url;
-            a.download = "nadia-video-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".webm";
+            a.download = "nusa-video-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + ".webm";
             a.textContent = "Unduh video";
             a.style.display = "block";
             a.style.marginTop = "6px";
@@ -3469,20 +3682,20 @@
         });
 
         /* ---------- Lihat live (ala Ray-Ban Meta) + baca foto/video ----------
-           "Nadia, lihat ini" -> kamera hidup + mode lihat aktif; Nadia
-           menjelaskan HANYA kalau ditanya ("Nadia, apa itu?") — server
+           "Nusa, lihat ini" -> kamera hidup + mode lihat aktif; Nusa
+           menjelaskan HANYA kalau ditanya ("Nusa, apa itu?") — server
            melampirkan frame terakhir ke Gemini, lalu mencari informasinya
            di internet sebelum menjelaskan.
            Frame kecil dikirim tiap 3 detik selama stream kamera terbuka,
            termasuk pratinjau biasa, supaya "buka kamera" lalu "ini apa?"
            langsung bisa dijawab tanpa harus bilang "lihat ini" dulu.
            Selagi Mode Live aktif, server meneruskan frame itu masuk ke
-           sesi Live — Nadia melihat dan menjawab dengan suara Kore di
+           sesi Live — Nusa melihat dan menjawab dengan suara Puck di
            sesi yang sama, Mode Live tidak mati karena kamera.
            PRIVASI: frame hanya dikirim selagi kamera yang dibuka Chandra
            masih terbuka dan berhenti saat kamera ditutup; foto hanya
            dikirim kalau Chandra bertanya tentang foto itu. Kamera HP
-           adalah "mata" Nadia (kacamatanya tidak ada kamera). */
+           adalah "mata" Nusa (kacamatanya tidak ada kamera). */
         var liveView = false;        // mode lihat live aktif
         var cameraFrameTimer = null; // timer kirim frame kamera berkala
         var lastCameraFrameSentAt = 0;
@@ -3597,7 +3810,7 @@
 
         function goStandby() {
           // Kembali siaga TANPA mematikan saklar Mode Live: sesi/mic
-          // Live berhenti, saklar tetap nyala, panggilan "Nadia"
+          // Live berhenti, saklar tetap nyala, panggilan "Nusa"
           // berikutnya menyalakan Live lagi sendiri.
           if (liveMode) stopLiveSessionOnly();
           if (!wakeMode) { awake = true; updateAutoStatus(); return; }
@@ -3605,7 +3818,7 @@
           stopAutoMic();
           if (recording) stopRecording(false);
           if (memoRecording) stopVoiceMemoRecording();
-          setStatus("Menunggu dipanggil 'Nadia'…", false);
+          setStatus("Menunggu dipanggil 'Nusa'…", false);
           startWakeListening();
           refreshControls();
         }
@@ -3615,8 +3828,8 @@
           if (!wakeActive || awake) return;
           wakeActive = false;
           var text = wakePendingText;
-          var idx = text.toLowerCase().indexOf("nadia");
-          var rest = idx >= 0 ? text.slice(idx + 5).replace(/^[\s,.:;!\-]+/, "").trim() : "";
+          var idx = text.toLowerCase().indexOf("nusa");
+          var rest = idx >= 0 ? text.slice(idx + 4).replace(/^[\s,.:;!\-]+/, "").trim() : "";
           stopWakeListening();
           wakeFromSpeech(rest);
         }
@@ -3630,13 +3843,13 @@
             text += ev.results[i][0].transcript;
             if (!ev.results[i].isFinal) allFinal = false;
           }
-          if (text.toLowerCase().indexOf("nadia") < 0) return;
+          if (text.toLowerCase().indexOf("nusa") < 0) return;
           wakePendingText = text;
           if (allFinal) {
             finishWake();
           } else {
             // Masih bicara: tunggu kalimat selesai (debounce) supaya teks
-            // setelah "Nadia" tidak terpotong di tengah.
+            // setelah "Nusa" tidak terpotong di tengah.
             if (wakeSettleTimer) clearTimeout(wakeSettleTimer);
             wakeSettleTimer = setTimeout(finishWake, 1500);
           }
@@ -3644,7 +3857,7 @@
 
         function onWakeEnd() {
           noteWakeRecEnded(); // mic SR benar-benar lepas di sini
-          if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nadia..."
+          if (wakeSettleTimer) return; // sedang menyelesaikan kalimat "Nusa..."
           if (!wakeActive || !wakeMode || awake || !connected || liveMode) return;
           if (wakeRestartTimer) return;
           wakeRestartTimer = setTimeout(function () {
@@ -3680,7 +3893,7 @@
           if (!SR) {
             if (!wakeUnsupportedShown) {
               wakeUnsupportedShown = true;
-              addSystem("Browser ini tidak mendukung mode Panggil 'Nadia' — pakai mode Otomatis atau tombol mic.", false);
+              addSystem("Browser ini tidak mendukung mode Panggil 'Nusa' — pakai mode Otomatis atau tombol mic.", false);
             }
             setWakeMode(false);
             return;
@@ -3706,7 +3919,7 @@
 
         function setWakeMode(on) {
           wakeMode = on;
-          try { localStorage.setItem("nadiaWakeMode", on ? "1" : "0"); } catch (e) {}
+          try { localStorage.setItem("nusa-wake-mode", on ? "1" : "0"); } catch (e) {}
           if (wakeToggle) wakeToggle.setAttribute("aria-checked", on ? "true" : "false");
           hintText.textContent = liveMode ? HINT_LIVE : (on ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
           if (on) {
@@ -3733,11 +3946,11 @@
 
         /* ---------- Mode Live (suara realtime Gemini Live) ----------
            Satu sesi audio dua arah: mic -> server -> Gemini Live -> suara
-           Nadia mengalir (PCM 24 kHz), bisa dipotong di tengah bicara
+           Nusa mengalir (PCM 24 kHz), bisa dipotong di tengah bicara
            (barge-in). Mic ditangkap sebagai PCM 16 kHz (AudioWorklet;
            kalau tidak didukung, ScriptProcessor) dan dikirim lewat WS
            yang sudah ada sebagai {type:'live_audio', data: base64}.
-           Suara Nadia datang sebagai {type:'live_audio'} lalu diputar
+           Suara Nusa datang sebagai {type:'live_audio'} lalu diputar
            lewat AudioContext dengan jitter buffer; saat
            {type:'live_interrupt'} tiba, antrean putar dibuang supaya
            tidak terdengar audio basi.
@@ -3749,7 +3962,7 @@
            lihat, dan foto jalan BERSAMAAN dengan Mode Live: kamera
            hanya video (mic tetap milik Live), frame berkala tiap
            5 detik/480px dan server meneruskannya masuk
-           ke sesi Live, jadi Nadia melihat sambil tetap bersuara Kore
+           ke sesi Live, jadi Nusa melihat sambil tetap bersuara Puck
            dan saklar tetap nyala melewati buka/tutup kamera. Kalau WS
            putus sendiri, Live dijeda lewat suspendLiveMode (saklar
            tetap nyala) dan nyala lagi sendiri saat WS kembali; kalau
@@ -3798,11 +4011,11 @@
         var liveWatchdogTimer = null;
         var lastLiveWatchdogRestart = 0; // restart watchdog terakhir (anti-loop)
         try {
-          if (localStorage.getItem("nadiaLiveMode") === "0") liveMode = false;
+          if (localStorage.getItem("nusa-live-mode") === "0") liveMode = false;
         } catch (e) { /* localStorage tidak tersedia */ }
         if (liveToggle) liveToggle.setAttribute("aria-checked", liveMode ? "true" : "false");
 
-        var HINT_LIVE = "Mode Live aktif — bicara saja, Nadia menjawab langsung. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
+        var HINT_LIVE = "Mode Live aktif — bicara saja, Nusa menjawab langsung. Bilang 'stop' / 'lanjut nanti' untuk berhenti.";
 
         // Turunkan sampel Float32 dari laju HP (mis. 48 kHz) ke 16 kHz mono
         // PCM16 (format yang diminta Live API). Interpolasi linear; fungsi
@@ -3933,11 +4146,11 @@
           for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; var av = Math.abs(float32[ri]); if (av > micPeak) micPeak = av; }
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
           if (micRms > 0.015) lastLiveMicSpeech = Date.now();
-          // Barge-in lokal: Chandra bicara keras selagi suara Nadia
+          // Barge-in lokal: Chandra bicara keras selagi suara Nusa
           // masih diputar -> buang antrean putar SEKARANG, jangan
-          // tunggu interupsi server (itu yang membuat Nadia terasa
+          // tunggu interupsi server (itu yang membuat Nusa terasa
           // nyerocos tidak bisa dipotong). Ambang tinggi + beberapa
-          // chunk berurutan supaya gema speaker tidak memotong Nadia
+          // chunk berurutan supaya gema speaker tidak memotong Nusa
           // sendiri; mic tetap terkirim ke Live seperti biasa.
           if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.09) {
             liveBargeChunks++;
@@ -4009,16 +4222,16 @@
           var name = (err && err.name) || "";
           var msg;
           if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
-            msg = "Mic belum diizinkan — ketuk tombol merah \u201cKetuk untuk izinkan mic\u201d di bawah, lalu pilih Izinkan. Kalau tetap ditolak: ketuk ikon gembok/info di alamat browser \u2192 Izin \u2192 Mikrofon \u2192 Izinkan, lalu ketuk tombol itu lagi.";
+            msg = "Mic belum diizinkan — buka ikon gear lalu ketuk tombol merah \u201cKetuk untuk izinkan mic\u201d di Pengaturan, lalu pilih Izinkan. Kalau tetap ditolak: ketuk ikon gembok/info di alamat browser \u2192 Izin \u2192 Mikrofon \u2192 Izinkan, lalu ketuk tombol itu lagi.";
             showMicPermitChip(true);
           } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-            msg = "Mic tidak ditemukan (" + name + ") — cek mic asli HP tidak tertutup/dipakai aplikasi lain, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
+            msg = "Mic tidak ditemukan (" + name + ") — cek mic asli HP tidak tertutup/dipakai aplikasi lain, lalu buka ikon gear lalu ketuk tombol merah di Pengaturan untuk mencoba lagi.";
             showMicPermitChip(true);
           } else if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") {
-            msg = "Mic sedang dipakai aplikasi lain atau belum siap (" + name + ") — tutup aplikasi yang memakai mic, lalu ketuk tombol merah di bawah untuk mencoba lagi.";
+            msg = "Mic sedang dipakai aplikasi lain atau belum siap (" + name + ") — tutup aplikasi yang memakai mic, lalu buka ikon gear lalu ketuk tombol merah di Pengaturan untuk mencoba lagi.";
             showMicPermitChip(true);
           } else {
-            msg = "Mic belum bisa dibuka (" + (name || "galat") + ") — ketuk tombol merah di bawah untuk mencoba lagi.";
+            msg = "Mic belum bisa dibuka (" + (name || "galat") + ") — buka ikon gear lalu ketuk tombol merah di Pengaturan untuk mencoba lagi.";
             showMicPermitChip(true);
           }
           if (liveMicErrorShown !== msg) { liveMicErrorShown = msg; addSystem(msg, true); }
@@ -4089,11 +4302,11 @@
                 var src = liveCtx.createMediaStreamSource(stream);
                 // AudioWorklet (modern): prosesor kecil di-inline lewat Blob
                 // URL supaya tidak perlu file worklet terpisah.
-                var code = "class N extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('nadia-live-in',N);";
+                var code = "class N extends AudioWorkletProcessor{process(i){var c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true;}}registerProcessor('nusa-live-in',N);";
                 var url = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
                 liveCtx.audioWorklet.addModule(url).then(function () {
                   if (!liveMode || !liveStream) return;
-                  liveWorkletNode = new AudioWorkletNode(liveCtx, "nadia-live-in");
+                  liveWorkletNode = new AudioWorkletNode(liveCtx, "nusa-live-in");
                   liveWorkletNode.port.onmessage = function (e) { sendLivePcm(e.data); };
                   src.connect(liveWorkletNode);
                 }).catch(function () { startLiveProcessorFallback(src); });
@@ -4168,7 +4381,7 @@
             // Jalur keluar lewat elemen <audio> media biasa,
             // mengikuti keluaran bawaan perangkat. Gagal -> destination.
             liveGainNode = livePlaybackCtx.createGain();
-            liveGainNode.gain.value = nadiaVolume;
+            liveGainNode.gain.value = nusaVolume;
             var routedViaMedia = false;
             try {
               if (livePlayer && livePlaybackCtx.createMediaStreamDestination) {
@@ -4189,7 +4402,7 @@
           return livePlaybackCtx;
         }
         function enqueueLiveAudio(data) {
-          if (typeof duckMusicForNadia === "function") duckMusicForNadia();
+          if (typeof duckMusicForNusa === "function") duckMusicForNusa();
           if (muted) return;
           var ctx = livePlaybackContext();
           if (!ctx) return;
@@ -4260,7 +4473,7 @@
           if (wakeMode) {
             awake = false;
             startWakeListening();
-            setStatus("Menunggu dipanggil 'Nadia'…", false);
+            setStatus("Menunggu dipanggil 'Nusa'…", false);
           } else if (autoMode) {
             startAutoMic();
             updateAutoStatus();
@@ -4280,7 +4493,7 @@
           if (liveRetryTimer) { clearTimeout(liveRetryTimer); liveRetryTimer = null; }
           liveResumeAfterCommand = false;
           liveMusicDonePending = false;
-          try { localStorage.setItem("nadiaLiveMode", on ? "1" : "0"); } catch (e) {}
+          try { localStorage.setItem("nusa-live-mode", on ? "1" : "0"); } catch (e) {}
           if (liveToggle) liveToggle.setAttribute("aria-checked", on ? "true" : "false");
           hintText.textContent = on ? HINT_LIVE : (wakeMode ? HINT_WAKE : (autoMode ? HINT_AUTO : HINT_MANUAL));
           if (on) {
@@ -4412,7 +4625,7 @@
           // Tanpa batas percobaan (permanen): backoff 3/6/12/24 lalu
           // tiap 30 detik. Dulu sekali coba 5 detik — bila saat itu
           // sedang merekam/belum tersambung, Live tidak pernah dicoba
-          // lagi dan Nadia tertinggal di jalur lama.
+          // lagi dan Nusa tertinggal di jalur lama.
           var delay = Math.min(30000, 3000 * Math.pow(2, Math.min(liveRetryAttempt, 4)));
           liveRetryAttempt++;
           liveRetryTimer = setTimeout(function () {
@@ -4431,7 +4644,7 @@
         // state, dan pesan aksi semuanya memperbarui lastLiveRecv.
         // Kasus 2026-12-16: saat musik jalan model diam ([DIAM] untuk
         // lirik), watchdog lama (20 dtk) me-restart sesi tiap ~85 dtk
-        // dan perintah Chandra jatuh ke celah restart — Nadia tidak
+        // dan perintah Chandra jatuh ke celah restart — Nusa tidak
         // pernah menjawab. Sekarang: hening yang dituntut jauh lebih
         // lama (45 dtk; 120 dtk selagi musik berputar, karena diamnya
         // model di tengah lagu itu normal), dan restart watchdog

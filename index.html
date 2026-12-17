@@ -781,7 +781,7 @@
     </aside>
 
     <audio id="player" preload="auto" style="display:none"></audio>
-    <audio id="livePlayer" playsinline preload="auto" style="display:none"></audio>
+    <audio id="livePlayer" playsinline preload="auto" style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;bottom:0"></audio>
 
     <script>
       (function () {
@@ -4014,6 +4014,10 @@
         var livePlaybackCtx = null;        // AudioContext putar (buffer 24 kHz)
         var liveStreamDest = null;         // tujuan stream -> elemen <audio> media
         var liveMediaFallback = false;     // true = kembali ke ctx.destination
+        var liveMediaFailStreak = 0;       // gagal play beruntun (non-transien)
+        var liveMediaFallbackAt = 0;       // kapan fallback; jalur media dicoba lagi sesudahnya
+        var liveRouteReportAt = 0;         // laporan rute terakhir ke log server
+        var liveSinkLabel = "";            // label keluaran terpilih (diagnostik)
         var livePlayQueue = [];            // Float32Array antrean putar
         var livePlaySources = [];          // sumber yang sudah dijadwalkan (untuk flush)
         var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
@@ -4373,27 +4377,117 @@
           liveGateOpen = false; liveGateHangUntil = 0; livePreRoll = [];
         }
 
+        // Jalur suara Nusa = jalur media seperti YouTube (Chandra
+        // 2026-12-17: YouTube masuk speaker nirkabel, suara Nusa
+        // tidak): gain -> MediaStreamDestination -> elemen <audio>
+        // media. Perbaikan lama sudah membuat jalur ini, tapi sekali
+        // play() gagal selain NotAllowedError (mis. AbortError
+        // transien) ia jatuh PERMANEN ke ctx.destination (rute
+        // komunikasi/earpiece, suara tidak masuk speaker nirkabel)
+        // dan tidak pernah mencoba jalur media lagi. Sekarang:
+        // kegagalan transien dicoba lagi, fallback hanya sesudah
+        // gagal beruntun, dan sesudah fallback pun jalur media
+        // dicoba lagi berkala. Mic tidak disentuh sama sekali,
+        // volume/kualitas (gain + 24 kHz) tidak diubah, tidak ada
+        // ikon/sistem nirkabel yang dikembalikan.
+        function reportLiveRoute(eventName) {
+          var now = Date.now();
+          if (now - liveRouteReportAt < 10000 && eventName !== "fallback" && eventName !== "media-recovered") return;
+          liveRouteReportAt = now;
+          try {
+            if (typeof ws !== "undefined" && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "audio_route", event: eventName || "",
+                paused: !livePlayer || livePlayer.paused, fallback: liveMediaFallback,
+                failStreak: liveMediaFailStreak, sink: liveSinkLabel,
+                ctx: livePlaybackCtx ? livePlaybackCtx.state : "none" }));
+            }
+          } catch (e) {}
+        }
         function ensureLiveMediaPlaying() {
-          if (!livePlayer || !liveStreamDest || liveMediaFallback) return;
+          if (!livePlayer || !liveStreamDest) return;
+          if (liveMediaFallback) {
+            // Sembuh sendiri: coba jalur media lagi tiap 30 detik.
+            if (Date.now() - liveMediaFallbackAt < 30000) return;
+            try {
+              liveGainNode.disconnect(livePlaybackCtx.destination);
+              liveGainNode.connect(liveStreamDest);
+              livePlayer.srcObject = liveStreamDest.stream;
+              livePlayer.volume = 1;
+              liveMediaFallback = false;
+              liveMediaFailStreak = 0;
+              reportLiveRoute("media-recovered");
+            } catch (e) { liveMediaFallbackAt = Date.now(); return; }
+          }
           if (!livePlayer.paused && !livePlayer.ended) return;
           try {
             var pr = livePlayer.play();
             if (pr && pr.catch) pr.catch(function (err) {
-              // Autoplay belum diizinkan: coba lagi di chunk
-              // berikutnya (sesudah gestur/bicara). Kegagalan lain
-              // = elemen media tidak bisa dipakai -> destination.
-              if (err && err.name === "NotAllowedError") return;
-              fallbackLiveToDestination();
+              var name = err && err.name;
+              // Transien (autoplay belum diizinkan / play terinterupsi
+              // pause): tetap jalur media, coba lagi chunk/gestur
+              // berikutnya. Bukan alasan jatuh ke destination.
+              if (name === "NotAllowedError" || name === "AbortError") { reportLiveRoute("play-" + name); return; }
+              liveMediaFailStreak++;
+              reportLiveRoute("play-fail-" + (name || "unknown"));
+              if (liveMediaFailStreak >= 5) fallbackLiveToDestination();
             });
-          } catch (e) { fallbackLiveToDestination(); }
+            else liveMediaFailStreak = 0;
+          } catch (e) {
+            liveMediaFailStreak++;
+            if (liveMediaFailStreak >= 5) fallbackLiveToDestination();
+          }
         }
         function fallbackLiveToDestination() {
           if (liveMediaFallback || !livePlaybackCtx || !liveGainNode) return;
           liveMediaFallback = true;
+          liveMediaFallbackAt = Date.now();
           try { if (liveStreamDest) liveGainNode.disconnect(liveStreamDest); } catch (e) {}
           try { liveGainNode.connect(livePlaybackCtx.destination); } catch (e2) {}
           try { if (livePlayer) { livePlayer.pause(); livePlayer.srcObject = null; } } catch (e3) {}
+          reportLiveRoute("fallback");
         }
+        // Keluaran media eksplisit bila platform mengizinkan: pilih
+        // audiooutput berlabel speaker/headset/nirkabel (bukan
+        // earpiece/communications) lalu setSinkId di elemen media.
+        // Di Chrome Android setSinkId elemen media umumnya tidak
+        // tersedia — kegagalan diabaikan, rute media bawaan sistem
+        // tetap jalan. Hanya enumerateDevices (baca daftar), mic
+        // tidak disentuh, tidak ada UI/ikon nirkabel.
+        function applyLiveMediaSink() {
+          try {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+            navigator.mediaDevices.enumerateDevices().then(function (devices) {
+              var outs = devices.filter(function (d) { return d.kind === "audiooutput"; });
+              var pick = null;
+              for (var i = 0; i < outs.length; i++) {
+                var label = String(outs[i].label || "").toLowerCase();
+                if (!label || label.indexOf("earpiece") >= 0 || label.indexOf("communication") >= 0) continue;
+                if (/blue\W*tooth|speaker|sound|headset|headphone|buds|airpods/.test(label)) { pick = outs[i]; break; }
+              }
+              liveSinkLabel = pick ? String(pick.label || "").slice(0, 60)
+                : outs.map(function (d) { return String(d.label || "?").slice(0, 30); }).join("|").slice(0, 120);
+              if (pick && livePlayer && typeof livePlayer.setSinkId === "function") {
+                var pr = livePlayer.setSinkId(pick.deviceId);
+                if (pr && pr.catch) pr.catch(function () {});
+              }
+              reportLiveRoute("sink-check");
+            }).catch(function () {});
+          } catch (e) {}
+        }
+        try {
+          if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+            navigator.mediaDevices.addEventListener("devicechange", function () { applyLiveMediaSink(); ensureLiveMediaPlaying(); });
+          }
+        } catch (e) {}
+        // Gestur apa pun membuka kunci autoplay media + konteks putar
+        // (tanpa tombol/ikon baru): sentuh layar sekali, jalur media
+        // langsung dicoba lagi.
+        ["pointerdown", "touchend", "keydown"].forEach(function (ev) {
+          document.addEventListener(ev, function () {
+            try { if (livePlaybackCtx && livePlaybackCtx.state === "suspended") livePlaybackCtx.resume(); } catch (e) {}
+            ensureLiveMediaPlaying();
+          }, { passive: true, capture: true });
+        });
         function livePlaybackContext() {
           if (livePlaybackCtx) return livePlaybackCtx;
           try {
@@ -4414,7 +4508,15 @@
                 livePlayer.srcObject = liveStreamDest.stream;
                 livePlayer.volume = 1;
                 routedViaMedia = true;
+                try {
+                  if (navigator.mediaSession && window.MediaMetadata) {
+                    navigator.mediaSession.metadata = new MediaMetadata({ title: "Nusa" });
+                    navigator.mediaSession.playbackState = "playing";
+                  }
+                } catch (e3) {}
+                applyLiveMediaSink();
                 ensureLiveMediaPlaying();
+                reportLiveRoute("media-start");
               }
             } catch (e2) { routedViaMedia = false; liveStreamDest = null; }
             if (!routedViaMedia) {

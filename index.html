@@ -3008,6 +3008,14 @@
         // Lapor ke server musik sedang jalan + ada antrean: perintah
         // Chandra di tengah lagu ditangani sisi server (ekstraksi
         // perintah dari lirik), tanpa pengaturan audio tambahan di HP.
+        function musicIsAudible() {
+          // Terbukti bunyi = pemutar jalan DAN waktunya maju, bukan
+          // sekadar diperintah main. Server memakai ini sebelum
+          // mengaktifkan gerbang lirik (2026-12-17: musik diklaim
+          // main padahal belum terdengar, gema pengakuan Nusa
+          // dikira lirik dan memicu flush beruntun).
+          try { return Boolean(musicIsPlaying() && ytPlayer.getCurrentTime() > 1); } catch (e) { return false; }
+        }
         function reportMusicState(stopped) {
           try { document.body.classList.toggle("music-playing", !stopped && musicIsPlaying()); } catch (e) {}
           try {
@@ -3015,7 +3023,7 @@
               // stopped=true: musik ditutup (manual/perintah) — server
               // mereset gerbang lirik seketika supaya ucapan Chandra
               // berikutnya didengar, bukan dibuang (2026-12-17).
-              ws.send(JSON.stringify({ type: "music_state", playing: !stopped && musicIsPlaying(), queue: !stopped && ytQueue.length > 0, stopped: Boolean(stopped) }));
+              ws.send(JSON.stringify({ type: "music_state", playing: !stopped && musicIsPlaying(), audible: !stopped && musicIsAudible(), queue: !stopped && ytQueue.length > 0, stopped: Boolean(stopped) }));
             }
           } catch (e) {}
         }
@@ -3064,6 +3072,7 @@
               var st = ytPlayer && ytReady ? ytPlayer.getPlayerState() : -1;
               if (st !== 1 && st !== 3) showBigPlay(true); // autoplay diblokir HP
             } catch (e) { showBigPlay(true); }
+            reportMusicState(); // laporkan bukti bunyi (audible) ke server
           }, 3000);
         }
         function startDirectMusic(query, videos) {
@@ -3081,7 +3090,7 @@
                 events: {
                   onReady: function (e) { ytReady = true; try { if (e.target.setPlaybackQuality) e.target.setPlaybackQuality('small'); } catch (err) {} try { e.target.setVolume(Math.min(100, Math.round(nusaVolume * 100))); e.target.playVideo(); } catch (err) {} armMusicAutoplayCheck(); },
                   onStateChange: function (e) {
-                    if (e.data === 1) { musicWasPlaying = true; try { if (ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality('small'); } catch (err) {} reportMusicState(); showBigPlay(false); }
+                    if (e.data === 1) { musicWasPlaying = true; try { if (ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality('small'); } catch (err) {} reportMusicState(); showBigPlay(false); armMusicAutoplayCheck(); }
                     if (e.data === 0) playYtIndex(ytIndex + 1); // selesai -> berikutnya
                     if (e.data !== 1) reportMusicState();
                   },
@@ -4180,10 +4189,15 @@
           // nyerocos tidak bisa dipotong). Ambang tinggi + beberapa
           // chunk berurutan supaya gema speaker tidak memotong Nusa
           // sendiri; mic tetap terkirim ke Live seperti biasa.
-          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.09) {
+          // Ambang selaan lokal dinaikkan + harus berkelanjutan:
+          // gema suara Nusa dari speaker nirkabel dekat mic tidak
+          // boleh memotong suaranya sendiri (terputus-putus,
+          // 2026-12-17); selaan keras Chandra tetap memotong, dan
+          // server tetap flush begitu transkrip membuktikan Chandra.
+          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.12) {
             liveBargeChunks++;
-            if (liveBargeChunks >= 3) { liveBargeChunks = 0; flushLivePlayback(); }
-          } else if (micRms <= 0.09) liveBargeChunks = 0;
+            if (liveBargeChunks >= 5) { liveBargeChunks = 0; flushLivePlayback(); }
+          } else if (micRms <= 0.12) liveBargeChunks = 0;
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
           if (micRms > liveCapRms) liveCapRms = micRms;

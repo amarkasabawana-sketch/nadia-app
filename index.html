@@ -4058,8 +4058,30 @@
         var livePlayQueue = [];            // Float32Array antrean putar
         var livePlaySources = [];          // sumber yang sudah dijadwalkan (untuk flush)
         var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
-        var liveJitterMs = 350;            // buffer adaptif anti putus-putus (350-800 ms)
+        var liveJitterMs = 350;            // buffer awal giliran (350-800 ms)
         var livePlayTimer = null;          // scheduler antrean putar
+        var liveLastPlayEndWall = 0;       // perkiraan dinding akhir audio terjadwal
+        // Tahan gema di hulu (2026-12-17 malam): suara Nusa dari
+        // speaker nirkabel masuk lagi ke mic dan memotong
+        // generasinya sendiri di Google. Selagi playback Nusa aktif
+        // (+ ekor 300 ms tunda nirkabel) chunk mic DITAHAN lokal,
+        // tidak dikirim ke Live. Selaan keras berkelanjutan tetap
+        // memotong: flush playback, buka tahan, kirim buffer.
+        var liveEchoHoldUntil = 0;         // ekor tahan sesudah playback selesai
+        var liveEchoBypassUntil = 0;       // barge-in terbukti: kirim seperti biasa
+        var liveEchoBuffer = [];           // chunk tertahan terakhir (untuk barge-in)
+        var liveWasPlaying = false;
+        function nusaPlaybackActive() {
+          if (livePlayQueue.length) return true;
+          var ctx = livePlaybackCtx;
+          return !!(ctx && livePlayTime && livePlayTime > ctx.currentTime + 0.02);
+        }
+        function liveEchoHoldActive(now) {
+          if (now < liveEchoBypassUntil) return false;
+          if (nusaPlaybackActive()) { liveWasPlaying = true; return true; }
+          if (liveWasPlaying) { liveWasPlaying = false; liveEchoHoldUntil = now + 300; }
+          return now < liveEchoHoldUntil;
+        }
         var liveUnsupportedShown = false;
         // Watchdog Mode Live (kasus 19:10:53 — sesi diam total setelah
         // interupsi tanpa pesan apa pun, pemilik bicara ke sesi mati):
@@ -4211,7 +4233,9 @@
           var sumSq = 0, rmsN = 0, micPeak = 0;
           for (var ri = 0; ri < float32.length; ri += 4) { sumSq += float32[ri] * float32[ri]; rmsN++; var av = Math.abs(float32[ri]); if (av > micPeak) micPeak = av; }
           var micRms = rmsN ? Math.sqrt(sumSq / rmsN) : 0;
-          if (micRms > 0.015) lastLiveMicSpeech = Date.now();
+          // Gema playback sendiri bukan ucapan Chandra: jangan
+          // hitung untuk watchdog (bisa menutupi sesi mati).
+          if (micRms > 0.015 && (!nusaPlaybackActive() || micRms > 0.18)) lastLiveMicSpeech = Date.now();
           // Barge-in lokal: Chandra bicara keras selagi suara Nusa
           // masih diputar -> buang antrean putar SEKARANG, jangan
           // tunggu interupsi server (itu yang membuat Nusa terasa
@@ -4230,7 +4254,20 @@
           // server begitu transkrip membuktikan itu Chandra.
           if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.18) {
             liveBargeChunks += float32.length / (liveCtx ? liveCtx.sampleRate : 48000) * 1000;
-            if (liveBargeChunks >= 350) { liveBargeChunks = 0; flushLivePlayback(); }
+            if (liveBargeChunks >= 350) {
+              liveBargeChunks = 0;
+              // Selaan keras terbukti: buka tahan gema dan kirim
+              // buffer tertahan supaya kata Chandra tidak hilang.
+              liveEchoBypassUntil = Date.now() + 2000;
+              liveEchoHoldUntil = 0; liveWasPlaying = false;
+              flushLivePlayback();
+              if (ws && ws.readyState === WebSocket.OPEN && liveEchoBuffer.length) {
+                try {
+                  for (var bi = 0; bi < liveEchoBuffer.length; bi++) sendLiveChunk(liveEchoBuffer[bi]);
+                } catch (e) { /* chunk berikutnya tetap jalan */ }
+              }
+              liveEchoBuffer = []; livePreRoll = [];
+            }
           } else liveBargeChunks = 0;
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
@@ -4249,6 +4286,20 @@
           liveCapRms = 0; liveCapPeak = 0;
           var pcm = downsampleTo16k(all, liveCtx ? liveCtx.sampleRate : 48000);
           var bytes = pcm16ToBytes(pcm).slice();
+          // Tahan gema di hulu: selagi Nusa bicara (+ ekor 300 ms)
+          // chunk mic tidak dikirim ke Live sama sekali — gema
+          // speaker tidak pernah sampai memotong generasi di
+          // Google. Buffer bergulir maks ~1,2 dtk hanya untuk
+          // dikirim bila barge-in keras terbukti; selain itu
+          // dibuang. Nusa diam (musik jalan / standby "ngobrol
+          // dulu") = mic normal, perintah & panggilan "Nusa"
+          // terdengar realtime seperti semula.
+          if (liveEchoHoldActive(Date.now())) {
+            liveEchoBuffer.push(bytes);
+            if (liveEchoBuffer.length > 12) liveEchoBuffer.splice(0, liveEchoBuffer.length - 12);
+            return;
+          }
+          if (liveEchoBuffer.length) liveEchoBuffer = [];
           if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(bytes, chunkRms); return; }
           // Gerbang hemat data: hening ditahan (jadi awalan 0,5 dtk),
           // ucapan membuka gerbang dan awalan ikut dikirim dulu.
@@ -4603,18 +4654,20 @@
           var ctx = livePlaybackCtx;
           if (!ctx || !livePlayQueue.length) return;
           if (ctx.state === "suspended") ctx.resume();
-          // Jitter buffer 350 ms (naik dari 120 ms, 2026-12-17 malam:
-          // suara terputus-putus selagi musik streaming berebut
-          // bandwidth; sambungan stabil, flush/drop nol di log).
-          // Jadwalkan 0,6 dtk ke depan supaya jeda jaringan pendek
-          // tidak mengosongkan antrean di tengah kalimat.
-          // Buffer adaptif: bila antrean sempat kosong di tengah
-          // kalimat (underrun = suara putus), buffer berikutnya
-          // membesar sendiri sampai 0,8 dtk; ngobrol biasa pun
-          // terlindungi, bukan hanya selagi musik.
+          // Jitter hanya di AWAL giliran. Di tengah giliran antrean
+          // yang sempat kering TIDAK boleh ditambah hening buatan
+          // 350-800 ms (itu memperpanjang putus-putus antar
+          // fragmen, audit 2026-12-17 malam): chunk lanjutan
+          // dijadwalkan nyaris segera (+50 ms). Underrun tengah
+          // giliran hanya menaikkan jitter awal giliran berikutnya.
           if (!livePlayTime || livePlayTime < ctx.currentTime) {
-            if (livePlayTime && livePlaySources.length) liveJitterMs = Math.min(800, liveJitterMs + 150);
-            livePlayTime = ctx.currentTime + liveJitterMs / 1000;
+            var gapMs = liveLastPlayEndWall ? Date.now() - liveLastPlayEndWall : 99999;
+            if (livePlayTime && gapMs < 2500) {
+              liveJitterMs = Math.min(800, liveJitterMs + 150);
+              livePlayTime = ctx.currentTime + 0.05;
+            } else {
+              livePlayTime = ctx.currentTime + liveJitterMs / 1000;
+            }
           }
           while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.9) {
             var chunk = livePlayQueue.shift();
@@ -4627,12 +4680,14 @@
             livePlaySources.push(src);
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
             livePlayTime += chunk.length / 24000;
+            liveLastPlayEndWall = Date.now() + Math.max(0, (livePlayTime - ctx.currentTime) * 1000);
           }
           if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; setTimeout(function () { if (typeof unduckMusic === "function") unduckMusic(); }, 800); }
         }
         function flushLivePlayback() {
           livePlayQueue = [];
           livePlayTime = 0;
+          liveLastPlayEndWall = 0;
           var srcs = livePlaySources.slice();
           livePlaySources = [];
           srcs.forEach(function (s) { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e2) {} });

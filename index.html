@@ -1808,6 +1808,30 @@
                 if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
                 stopLiveView();
                 break;
+              case "start_motion_detect":
+                if (msg.text) {
+                  addBubble("nusa", msg.text);
+                  if (!liveActive) speakLocal(msg.text);
+                  currentNusaBubble = null;
+                }
+                startMotionDetect();
+                break;
+              case "stop_motion_detect":
+                if (msg.text) {
+                  addBubble("nusa", msg.text);
+                  if (!liveActive) speakLocal(msg.text);
+                  currentNusaBubble = null;
+                }
+                stopMotionDetect();
+                break;
+              case "motion_alert":
+                if (msg.text) {
+                  addBubble("nusa", msg.text);
+                  currentNusaBubble = null;
+                  if (msg.speak && !liveActive) speakLocal(msg.text);
+                  try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) {}
+                }
+                break;
               case "request_frame":
                 // Server minta satu frame sekarang juga (pertanyaan lihat
                 // di Mode Live / sesi Live baru selagi kamera terbuka):
@@ -3305,6 +3329,7 @@
           if (cameraCount) cameraCount.textContent = "";
         }
         function closeCamera() {
+          stopMotionDetect();
           stopCameraCanvasPreview();
           // Menutup panel menghentikan mode lihat + pengiriman frame dan
           // SELALU memberi tahu server (live_off), supaya frame pratinjau
@@ -3454,6 +3479,7 @@
             return;
           }
           cameraSwitching = true;
+          resetMotionBaseline(); // ganti kamera bukan gerakan
           var doSwitch = function () {
             refreshCameraDevices().then(function (cams) {
               if (!cameraStream) { cameraSwitching = false; return; }
@@ -3779,6 +3805,12 @@
            dikirim kalau Chandra bertanya tentang foto itu. Kamera HP
            adalah "mata" Nusa (kacamatanya tidak ada kamera). */
         var liveView = false;        // mode lihat live aktif
+        var motionDetect = false;    // deteksi gerakan: HANYA sesudah perintah Chandra
+        var motionTimer = null;
+        var motionPrevGray = null;
+        var motionStreak = 0;
+        var motionLastEventAt = 0;
+        var motionCanvas = null;
         var cameraFrameTimer = null; // timer kirim frame kamera berkala
         var lastCameraFrameSentAt = 0;
         var lastPhoto = null;        // {dataUrl, b64} foto terakhir yang diambil
@@ -3832,7 +3864,74 @@
         function stopLiveView() {
           // Hanya mode lihat yang berhenti; frame pratinjau tetap dikirim
           // selama panel/stream kamera masih terbuka.
+          stopMotionDetect();
           liveView = false;
+        }
+        // Deteksi gerakan lokal (Chandra 2026-12-18): kamera terbuka
+        // saja TIDAK mendeteksi. Baru sesudah perintah "deteksi
+        // gerakan aktif" aplikasi membandingkan gambar kecil berkala;
+        // perubahan cukup besar + beruntun dikirim sebagai satu
+        // peristiwa ke server untuk diklasifikasi kategorinya
+        // (orang/kendaraan/hewan/gerakan). Tanpa pengenalan wajah,
+        // tanpa menyimpan ciri wajah. Perintah berhenti / tutup
+        // kamera / berhenti lihat mematikan deteksi ini.
+        function motionChangeRatio(prev, cur) {
+          if (!prev || !cur || prev.length !== cur.length || !cur.length) return 0;
+          var changed = 0;
+          for (var i = 0; i < cur.length; i++) {
+            if (Math.abs(cur[i] - prev[i]) > 28) changed++;
+          }
+          return changed / cur.length;
+        }
+        function resetMotionBaseline() {
+          motionPrevGray = null;
+          motionStreak = 0;
+        }
+        function sampleMotion() {
+          if (!motionDetect || !cameraStream || !cameraVideo || !cameraVideo.videoWidth) return;
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          try {
+            if (!motionCanvas) motionCanvas = document.createElement("canvas");
+            motionCanvas.width = 96;
+            motionCanvas.height = 72;
+            var ctx = motionCanvas.getContext("2d", { willReadFrequently: true });
+            ctx.drawImage(cameraVideo, 0, 0, 96, 72);
+            var px = ctx.getImageData(0, 0, 96, 72).data;
+            var gray = new Uint8Array(96 * 72);
+            for (var i = 0, j = 0; i < px.length; i += 4, j++) {
+              gray[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+            }
+            var ratio = motionChangeRatio(motionPrevGray, gray);
+            motionPrevGray = gray;
+            if (ratio > 0.03) motionStreak++; else motionStreak = 0;
+            var now = Date.now();
+            if (motionStreak >= 2 && now - motionLastEventAt >= 20000) {
+              motionStreak = 0;
+              motionLastEventAt = now;
+              var vw = cameraVideo.videoWidth, vh = cameraVideo.videoHeight;
+              var sc = Math.min(1, 640 / Math.max(vw, vh));
+              var c = document.createElement("canvas");
+              c.width = Math.max(1, Math.round(vw * sc));
+              c.height = Math.max(1, Math.round(vh * sc));
+              c.getContext("2d").drawImage(cameraVideo, 0, 0, c.width, c.height);
+              var b64 = c.toDataURL("image/jpeg", 0.7).split(",")[1];
+              if (b64) ws.send(JSON.stringify({ type: "motion_event", data: b64, score: ratio }));
+            }
+          } catch (e) { /* sampel gagal — coba lagi berikutnya */ }
+        }
+        function startMotionDetect() {
+          motionDetect = true;
+          liveView = true;
+          resetMotionBaseline();
+          openCamera();
+          startCameraFrameSending();
+          if (motionTimer) clearInterval(motionTimer);
+          motionTimer = setInterval(sampleMotion, 600);
+        }
+        function stopMotionDetect() {
+          motionDetect = false;
+          if (motionTimer) { clearInterval(motionTimer); motionTimer = null; }
+          resetMotionBaseline();
         }
         // Satu frame tengah dari blob video (untuk pertanyaan tentang video
         // rekaman). Async: muat video, seek ke tengah, gambar ke canvas.

@@ -887,10 +887,27 @@
         document.addEventListener("keydown", function (e) {
           if (e && e.key === "Escape") closeSettings();
         });
+        function nativeFullscreen() {
+          try {
+            return (window.NusaNative && typeof window.NusaNative.toggleFullscreen === "function")
+              ? window.NusaNative : null;
+          } catch (e) { return null; }
+        }
         function refreshFullscreenLabel() {
-          if (fullscreenBtn) fullscreenBtn.textContent = document.fullscreenElement ? "⛶ Keluar Fullscreen" : "⛶ Fullscreen";
+          if (!fullscreenBtn) return;
+          var nat = nativeFullscreen();
+          var on = nat ? !!nat.isFullscreen() : !!document.fullscreenElement;
+          fullscreenBtn.textContent = on ? "⛶ Keluar Fullscreen" : "⛶ Fullscreen";
         }
         if (fullscreenBtn) fullscreenBtn.addEventListener("click", function () {
+          /* APK: WebView tidak menjalankan requestFullscreen, pakai
+             jembatan native. Browser: jalur requestFullscreen lama. */
+          var nat = nativeFullscreen();
+          if (nat) {
+            try { nat.toggleFullscreen(); } catch (e) {}
+            setTimeout(refreshFullscreenLabel, 350);
+            return;
+          }
           try {
             if (document.fullscreenElement) {
               var exitP = document.exitFullscreen();

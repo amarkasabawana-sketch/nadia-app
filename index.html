@@ -4585,10 +4585,13 @@
           var ctx = livePlaybackCtx;
           if (!ctx || !livePlayQueue.length) return;
           if (ctx.state === "suspended") ctx.resume();
-          // Baseline awal (99b944d) persis: jitter buffer ~120 ms,
-          // jadwalkan 0,3 dtk ke depan, chunk per chunk.
-          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.12;
-          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.3) {
+          // Jitter buffer 350 ms (naik dari 120 ms, 2026-12-17 malam:
+          // suara terputus-putus selagi musik streaming berebut
+          // bandwidth; sambungan stabil, flush/drop nol di log).
+          // Jadwalkan 0,6 dtk ke depan supaya jeda jaringan pendek
+          // tidak mengosongkan antrean di tengah kalimat.
+          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.35;
+          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.6) {
             var chunk = livePlayQueue.shift();
             var buf = ctx.createBuffer(1, chunk.length, 24000);
             buf.getChannelData(0).set(chunk);

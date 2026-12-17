@@ -4041,6 +4041,7 @@
         var livePlayQueue = [];            // Float32Array antrean putar
         var livePlaySources = [];          // sumber yang sudah dijadwalkan (untuk flush)
         var livePlayTime = 0;              // waktu AudioContext chunk berikutnya
+        var liveJitterMs = 350;            // buffer adaptif anti putus-putus (350-800 ms)
         var livePlayTimer = null;          // scheduler antrean putar
         var liveUnsupportedShown = false;
         // Watchdog Mode Live (kasus 19:10:53 — sesi diam total setelah
@@ -4590,8 +4591,15 @@
           // bandwidth; sambungan stabil, flush/drop nol di log).
           // Jadwalkan 0,6 dtk ke depan supaya jeda jaringan pendek
           // tidak mengosongkan antrean di tengah kalimat.
-          if (!livePlayTime || livePlayTime < ctx.currentTime) livePlayTime = ctx.currentTime + 0.35;
-          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.6) {
+          // Buffer adaptif: bila antrean sempat kosong di tengah
+          // kalimat (underrun = suara putus), buffer berikutnya
+          // membesar sendiri sampai 0,8 dtk; ngobrol biasa pun
+          // terlindungi, bukan hanya selagi musik.
+          if (!livePlayTime || livePlayTime < ctx.currentTime) {
+            if (livePlayTime && livePlaySources.length) liveJitterMs = Math.min(800, liveJitterMs + 150);
+            livePlayTime = ctx.currentTime + liveJitterMs / 1000;
+          }
+          while (livePlayQueue.length && livePlayTime < ctx.currentTime + 0.9) {
             var chunk = livePlayQueue.shift();
             var buf = ctx.createBuffer(1, chunk.length, 24000);
             buf.getChannelData(0).set(chunk);

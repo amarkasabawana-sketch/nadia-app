@@ -3008,13 +3008,24 @@
         // Lapor ke server musik sedang jalan + ada antrean: perintah
         // Chandra di tengah lagu ditangani sisi server (ekstraksi
         // perintah dari lirik), tanpa pengaturan audio tambahan di HP.
+        var musicAudibleSample = null; // {t, at} sampel waktu pemutar
         function musicIsAudible() {
-          // Terbukti bunyi = pemutar jalan DAN waktunya maju, bukan
-          // sekadar diperintah main. Server memakai ini sebelum
-          // mengaktifkan gerbang lirik (2026-12-17: musik diklaim
-          // main padahal belum terdengar, gema pengakuan Nusa
-          // dikira lirik dan memicu flush beruntun).
-          try { return Boolean(musicIsPlaying() && ytPlayer.getCurrentTime() > 1); } catch (e) { return false; }
+          // Terbukti bunyi = pemutar jalan DAN waktunya MAJU antar
+          // sampel, bukan sekadar diperintah main / currentTime lama
+          // >1 dari lagu sebelumnya (klaim musik basi 2026-12-17
+          // 19:09, sebelum play_music pertama). Server memakai ini
+          // sebelum mengaktifkan gerbang lirik.
+          try {
+            if (!musicIsPlaying()) { musicAudibleSample = null; return false; }
+            var t = ytPlayer.getCurrentTime(), now = Date.now();
+            if (!musicAudibleSample || t < musicAudibleSample.t) {
+              musicAudibleSample = { t: t, at: now }; return false;
+            }
+            if (now - musicAudibleSample.at >= 1000 && t - musicAudibleSample.t >= 0.5) {
+              musicAudibleSample = { t: t, at: now }; return true;
+            }
+            return false;
+          } catch (e) { return false; }
         }
         function reportMusicState(stopped) {
           try { document.body.classList.toggle("music-playing", !stopped && musicIsPlaying()); } catch (e) {}
@@ -4041,7 +4052,7 @@
         // restart otomatis sejak sesi terakhir sehat (tanpa batas, tidak
         // saklar dimatikan dengan pesan jelas sebagai cadangan terakhir).
         var lastLiveMicSpeech = 0;
-        var liveBargeChunks = 0; // chunk mic keras berurutan (barge-in lokal)
+        var liveBargeChunks = 0; // ms mic keras berkelanjutan (barge-in lokal)
         var lastLiveRecv = 0;
         var liveSessionSince = 0;
         var liveAutoRestarts = 0;
@@ -4194,10 +4205,15 @@
           // boleh memotong suaranya sendiri (terputus-putus,
           // 2026-12-17); selaan keras Chandra tetap memotong, dan
           // server tetap flush begitu transkrip membuktikan Chandra.
-          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.12) {
-            liveBargeChunks++;
-            if (liveBargeChunks >= 5) { liveBargeChunks = 0; flushLivePlayback(); }
-          } else if (micRms <= 0.12) liveBargeChunks = 0;
+          // Chunk worklet hanya ~2,7 ms: 5 chunk = 13 ms, gema speaker
+          // keras pasti memicunya dan suara Nusa terputus-putus oleh
+          // flush lokal sendiri. Selaan lokal sekarang wajib keras
+          // DAN berkelanjutan >=350 ms; selaan biasa tetap dipotong
+          // server begitu transkrip membuktikan itu Chandra.
+          if ((livePlayQueue.length || livePlaySources.length) && micRms > 0.18) {
+            liveBargeChunks += float32.length / (liveCtx ? liveCtx.sampleRate : 48000) * 1000;
+            if (liveBargeChunks >= 350) { liveBargeChunks = 0; flushLivePlayback(); }
+          } else liveBargeChunks = 0;
           // Musik jalan: mic tetap mengirim ke Live seperti biasa
           // (tidak dijeda); perintah di tengah lagu urusan server.
           if (micRms > liveCapRms) liveCapRms = micRms;

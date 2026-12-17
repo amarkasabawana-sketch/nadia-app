@@ -989,6 +989,7 @@
         // padahal server sehat — laporan Chandra 2026-12-16 21.44).
         var healthFailStreak = 0;
         var HEALTH_FAIL_BANNER_MIN = 3;
+        var healthOkInEpisode = false; // /health terbukti menjawab di episode putus ini
         function noteBackendHealthy() {
           healthFailStreak = 0;
           retryStartedAt = 0;
@@ -1714,6 +1715,7 @@
                   speakLocal(msg.text);
                 }
                 if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                commandMicBorrowed = true;
                 startCameraRecording();
                 break;
               case "stop_record":
@@ -1735,6 +1737,7 @@
                   speakLocal(msg.text);
                 }
                 if (msg.text) currentNusaBubble = null; // tanpa teks: jangan pecah balon mengalir (dobel)
+                commandMicBorrowed = true;
                 startVoiceMemoRecording();
                 break;
               case "stop_record_audio":
@@ -1962,6 +1965,7 @@
               // Putus singkat tidak terlihat: pill/status tetap seperti
               // semula selama masa tenggang; scheduleOfflineBanner baru
               // mengubahnya bila belum kembali setelah 10 detik.
+              healthOkInEpisode = false; // episode putus baru
               scheduleOfflineBanner();
               directReconnectLeft = 3; // WS langsung dulu, tanpa health-check
               startRetryLoop(true, stableMs <= 60000);
@@ -2068,6 +2072,18 @@
             // yang putus hanya soketnya: beri satu masa tenggang lagi
             // sebelum spanduk, jangan bilang backend mati.
             if (!extended && healthFailStreak < 2) { scheduleOfflineBanner(true); return; }
+            // Backend terbukti menjawab /health di episode ini, atau
+            // kegagalan health belum berulang: yang putus hanya soket
+            // host, BUKAN server tidur. Jangan tampilkan spanduk
+            // Bangunkan server — cukup status kecil menyambung ulang,
+            // retry diam-diam jalan terus, cek lagi nanti. Spanduk
+            // hanya untuk server yang benar-benar tidak menjawab
+            // health berulang (>= HEALTH_FAIL_BANNER_MIN).
+            if (healthOkInEpisode || healthFailStreak < HEALTH_FAIL_BANNER_MIN) {
+              setStatus("Menyambung ulang…", true);
+              scheduleOfflineBanner(true);
+              return;
+            }
             offlineShown = true;
             setConn("err", "Terputus");
             setStatus("Koneksi terputus.", false);
@@ -2197,6 +2213,7 @@
               healthInFlight = false;
               if (data && data.voice) voiceInfo.textContent = "Suara: Puck";
               if (data && data.ok === false) throw new Error("health not ok");
+              healthOkInEpisode = true; // terbukti hidup di episode ini
               noteBackendHealthy(); // health ok = backend hidup, spanduk wajib hilang
               retryLoopActive = false;
               clearRetryTimer();
@@ -2406,6 +2423,7 @@
           if (memoRecording) { addSystem("Sedang merekam suara."); return; }
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
             addSystem("Browser ini tidak mendukung perekaman suara.", true);
+            commandMicBorrowed = false; restoreListeningAfterMemo();
             return;
           }
           // Mic dipakai rekaman: hentikan dulu semua pendengaran (wake-word,
@@ -2456,6 +2474,7 @@
           // (error), dipanggil langsung supaya timer/indikator tidak nyangkut.
         }
         function finishVoiceMemo() {
+          commandMicBorrowed = false;
           if (!memoRecording && !memoChunks.length) { restoreListeningAfterMemo(); return; }
           memoRecording = false;
           clearInterval(memoTimerId);
@@ -3607,6 +3626,7 @@
           if (cameraRecording) return;
           if (typeof MediaRecorder === "undefined") {
             addSystem("Perekaman video tidak didukung di browser ini.", true);
+            commandMicBorrowed = false; resumeLiveAfterCommand(500);
             return;
           }
           if (!cameraStream) {
@@ -3619,7 +3639,7 @@
               if ((cameraStream && cameraVideo && cameraVideo.videoWidth) || tries >= 25) {
                 clearInterval(w);
                 if (cameraStream) startCameraRecording();
-                else addSystem("Kamera belum siap — coba lagi sebentar lagi.", true);
+                else { addSystem("Kamera belum siap — coba lagi sebentar lagi.", true); commandMicBorrowed = false; resumeLiveAfterCommand(500); }
               }
             }, 200);
             return;
@@ -3636,6 +3656,7 @@
             updateRecBtn();
           } catch (e) {
             addSystem("Perekaman video tidak didukung di browser ini.", true);
+            commandMicBorrowed = false; resumeLiveAfterCommand(500);
           }
         }
         function stopCameraRecording() {
@@ -3645,6 +3666,7 @@
           updateRecBtn();
         }
         function finishRecording() {
+          commandMicBorrowed = false;
           cameraRecording = false;
           updateRecBtn();
           resumeLiveAfterCommand(500);
@@ -3977,6 +3999,7 @@
         // MATI eksplisit yang tersimpan yang dihormati.
         var liveMode = true;               // saklar Mode Live (persisted)
         var liveResumeAfterCommand = false; // Live dijeda perintah rekam/musik
+        var commandMicBorrowed = false; // perintah rekam sedang meminjam mic/kamera
         var liveMusicDonePending = false; // musik selesai sebelum live_closed tiba
         var liveResumeTimer = null;
         var liveRetryTimer = null;
@@ -4599,6 +4622,14 @@
           if (liveMusicDonePending) {
             liveMusicDonePending = false;
             resumeLiveAfterCommand(1500); // musik sudah selesai duluan
+          } else {
+            // Jaring pengaman: SELALU jadwalkan cek resume. Dulu resume
+            // hanya dipicu selesai rekaman/musik — kalau rekaman sudah
+            // selesai SEBELUM live_closed tiba (tutup kamera 2026-12-17
+            // 17:46), tidak ada pemicu lagi dan Nusa tertinggal tanpa
+            // sesi Live, suara tidak direspon. Loop resume menunggu
+            // selama mic masih dipinjam perintah.
+            resumeLiveAfterCommand(1200);
           }
           setStatus("Mode Live dijeda sebentar…", true);
           refreshControls();
@@ -4609,7 +4640,7 @@
           liveResumeTimer = setTimeout(function () {
             liveResumeTimer = null;
             if (!liveMode || !liveResumeAfterCommand) return;
-            if (!connected || memoRecording || cameraRecording) {
+            if (!connected || memoRecording || cameraRecording || commandMicBorrowed) {
               resumeLiveAfterCommand(1500); // tunggu perintah benar-benar selesai
               return;
             }

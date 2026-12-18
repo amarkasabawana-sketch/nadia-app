@@ -4208,6 +4208,77 @@
         var liveEchoServerSpeaking = false;
         var liveEchoHeardEndWall = 0;      // perkiraan suara selesai terdengar
         var liveEchoLevel = 0;             // RMS gema terukur selagi Nusa bicara
+        // Selaan volume normal (log 2026-12-18: nol interupsi —
+        // ambang lama max(0.18, levelGema*1.6) tidak terjangkau,
+        // dan levelGema ikut mencatat suara Chandra sendiri).
+        // Envelope suara Nusa yang dijadwalkan (referensi) dicatat
+        // per 10 ms; envelope mic dibandingkan dengannya pada
+        // semua tunda nirkabel 0-900 ms. Gema speaker mengikuti
+        // envelope referensi (residu kecil); suara Chandra
+        // menambah energi yang tidak dijelaskan referensi
+        // (residu besar) walau volumenya normal. Echo-hold tetap:
+        // mic tidak dikirim selama Nusa bicara kecuali selaan
+        // terbukti ini, jadi cure putus-putus tidak diundo.
+        var liveRefEnv = [];               // {t,rms} suara Nusa terjadwal
+        var liveMicEnv = [];               // {t,rms} mic selagi Nusa bicara
+        var liveAmbientLevel = 0;          // RMS latar/musik saat Nusa diam
+        var liveEchoGain = 0;              // penguatan speaker->mic terpelajar
+        var liveBargeNormalMs = 0;         // residu selaan berkelanjutan
+        function liveEnvBins(samples, sampleRate, startWall) {
+          var bin = Math.max(1, Math.floor(sampleRate / 100)); // 10 ms
+          var out = [];
+          for (var i = 0; i + bin <= samples.length; i += bin) {
+            var ss = 0;
+            for (var j = i; j < i + bin; j += 2) ss += samples[j] * samples[j];
+            out.push({ t: startWall + (i / sampleRate) * 1000, rms: Math.sqrt(ss / Math.ceil(bin / 2)) });
+          }
+          return out;
+        }
+        // Skor selaan murni: cari tunda+penguatan yang paling
+        // menjelaskan mic sebagai gema referensi; residunya =
+        // energi mic yang BUKAN gema Nusa.
+        function liveBargeScore(micEnv, refEnv, ambient, gainHint) {
+          var mic = micEnv.slice(-60); // 600 ms terakhir
+          if (mic.length < 30 || !refEnv.length) return null;
+          var refByBin = {};
+          for (var i = 0; i < refEnv.length; i++) refByBin[Math.round(refEnv[i].t / 10)] = refEnv[i].rms;
+          var micE = 0;
+          for (var a = 0; a < mic.length; a++) micE += mic[a].rms * mic[a].rms;
+          var micRms = Math.sqrt(micE / mic.length);
+          var best = null;
+          for (var lag = 0; lag <= 90; lag++) {
+            var sr = 0, smr = 0, n = 0;
+            for (var b = 0; b < mic.length; b++) {
+              var r = refByBin[Math.round(mic[b].t / 10) - lag];
+              if (r === undefined) continue;
+              sr += r * r; smr += mic[b].rms * r; n++;
+            }
+            if (n < 25 || sr <= 0) continue;
+            var gain = smr / sr;
+            if (gain < 0) gain = 0;
+            var resE = 0, refE = 0;
+            for (var c = 0; c < mic.length; c++) {
+              var rr = refByBin[Math.round(mic[c].t / 10) - lag] || 0;
+              var d = mic[c].rms - gain * rr;
+              resE += d * d; refE += rr * rr;
+            }
+            var residual = Math.sqrt(resE / mic.length);
+            var predicted = gain * Math.sqrt(refE / mic.length);
+            if (!best || residual < best.residual) best = { residual: residual, mic: micRms, predicted: predicted, gain: gain, lagMs: lag * 10 };
+          }
+          if (!best) return null;
+          // Energi berlebih di atas gema yang diramalkan penguatan
+          // terpelajar (menangkap selaan saat envelope datar).
+          var excess = 0;
+          if (gainHint > 0 && best.gain > 0) {
+            var predHint = best.predicted * (gainHint / best.gain);
+            excess = Math.sqrt(Math.max(0, micRms * micRms - predHint * predHint - (ambient || 0) * (ambient || 0)));
+          }
+          best.excess = excess;
+          best.score = Math.max(best.residual, excess);
+          best.threshold = Math.max(0.03, (ambient || 0) * 1.2, best.predicted * 0.35);
+          return best;
+        }
         var liveEchoHoldLogged = false;
         var liveEchoSpeakingSince = 0;
         function nusaPlaybackActive() {
@@ -4455,10 +4526,12 @@
           // Level gema terukur: RMS mic selagi Nusa bicara adalah
           // patokan suara speaker sendiri; selaan harus jelas di
           // atasnya supaya speaker keras tidak menyela dirinya.
-          if (liveEchoTurnActive || nusaPlaybackActive()) {
-            if (micRms > liveEchoLevel) liveEchoLevel = micRms;
-            else liveEchoLevel = liveEchoLevel * 0.995;
-          }
+          // Level gema TIDAK lagi dari RMS mic mentah: itu ikut
+          // mencatat suara Chandra sehingga ambang selaan jadi
+          // 1,6x suaranya sendiri dan tidak terjangkau. Level
+          // gema sekarang dari ramalan envelope referensi di
+          // penilaian chunk 100 ms di bawah; di sini hanya meluruh.
+          if (liveEchoTurnActive || nusaPlaybackActive()) liveEchoLevel = liveEchoLevel * 0.995;
           var liveBargeThreshold = Math.max(0.18, liveEchoLevel * 1.6);
           if ((livePlayQueue.length || livePlaySources.length || liveEchoTurnActive) && micRms > liveBargeThreshold) {
             liveBargeChunks += float32.length / (liveCtx ? liveCtx.sampleRate : 48000) * 1000;
@@ -4506,14 +4579,54 @@
           // dibuang. Nusa diam (musik jalan / standby "ngobrol
           // dulu") = mic normal, perintah & panggilan "Nusa"
           // terdengar realtime seperti semula.
+          var trueChunkRms = 0;
+          { var ss2 = 0, n2 = 0; for (var q = 0; q < all.length; q += 4) { ss2 += all[q] * all[q]; n2++; } trueChunkRms = n2 ? Math.sqrt(ss2 / n2) : 0; }
+          if (!liveEchoTurnActive && !nusaPlaybackActive()) {
+            // Latar/musik saat Nusa diam: naik sangat pelan (suara
+            // Chandra sesaat tidak menaikkan ambang), turun cepat.
+            if (!liveAmbientLevel) liveAmbientLevel = trueChunkRms;
+            else liveAmbientLevel += (trueChunkRms - liveAmbientLevel) * (trueChunkRms < liveAmbientLevel ? 0.2 : 0.01);
+            liveBargeNormalMs = 0;
+          }
           if (liveEchoHoldActive(Date.now())) {
             // Dibuang dari semua jalur kirim (pre-roll/pending);
-            // buffer kecil ini hanya untuk onset selaan keras.
-            liveEchoBuffer.push({ bytes: bytes, rms: chunkRms, at: Date.now() });
+            // buffer kecil ini hanya untuk onset selaan terbukti.
+            liveEchoBuffer.push({ bytes: bytes, rms: trueChunkRms, at: Date.now() });
             if (liveEchoBuffer.length > 12) liveEchoBuffer.splice(0, liveEchoBuffer.length - 12);
             livePreRoll = [];
+            // Selaan volume normal: residu envelope mic yang
+            // tidak dijelaskan gema Nusa, berkelanjutan 300 ms.
+            var srNow = liveCtx ? liveCtx.sampleRate : 48000;
+            liveMicEnv = liveMicEnv.concat(liveEnvBins(all, srNow, Date.now() - (all.length / srNow) * 1000));
+            if (liveMicEnv.length > 150) liveMicEnv.splice(0, liveMicEnv.length - 150);
+            var bScore = (liveEchoTurnActive || nusaPlaybackActive())
+              ? liveBargeScore(liveMicEnv, liveRefEnv, liveAmbientLevel, liveEchoGain) : null;
+            if (bScore) {
+              if (bScore.predicted > liveEchoLevel) liveEchoLevel = bScore.predicted;
+              if (bScore.score < bScore.threshold * 0.7 && bScore.gain > 0) {
+                liveEchoGain = liveEchoGain ? liveEchoGain * 0.8 + bScore.gain * 0.2 : bScore.gain;
+              }
+              if (bScore.score > bScore.threshold && bScore.mic > 0.04) liveBargeNormalMs += 100;
+              else liveBargeNormalMs = 0;
+              if (liveBargeNormalMs >= 300) {
+                liveBargeNormalMs = 0;
+                liveEchoBypassUntil = Date.now() + 2000;
+                liveEchoHoldUntil = 0; liveWasPlaying = false;
+                liveEchoTurnActive = false; liveEchoServerSpeaking = false;
+                reportEchoLog("barge-in-normal", bScore.score);
+                flushLivePlayback();
+                if (ws && ws.readyState === WebSocket.OPEN && liveEchoBuffer.length) {
+                  try {
+                    var onset2 = liveEchoBuffer.filter(function (c) { return c.rms > Math.max(0.03, liveAmbientLevel); });
+                    for (var bj = 0; bj < onset2.length; bj++) sendLiveChunk(onset2[bj].bytes);
+                  } catch (e) { /* chunk berikutnya tetap jalan */ }
+                }
+                liveEchoBuffer = []; livePreRoll = []; liveMicEnv = [];
+              }
+            }
             return;
           }
+          liveMicEnv = [];
           if (liveEchoBuffer.length) liveEchoBuffer = [];
           if (!ws || ws.readyState !== WebSocket.OPEN) { bufferPendingLiveAudio(bytes, chunkRms); return; }
           // Gerbang hemat data: hening ditahan (jadi awalan 0,5 dtk),
@@ -4893,6 +5006,9 @@
             src.buffer = buf;
             src.connect(liveGainNode || ctx.destination);
             try { src.start(livePlayTime); } catch (e) { continue; }
+            liveRefEnv = liveRefEnv.concat(liveEnvBins(chunk, 24000,
+              Date.now() + Math.max(0, (livePlayTime - ctx.currentTime) * 1000)));
+            if (liveRefEnv.length > 400) liveRefEnv.splice(0, liveRefEnv.length - 400);
             livePlaySources.push(src);
             src.onended = function () { var i = livePlaySources.indexOf(src); if (i >= 0) livePlaySources.splice(i, 1); };
             livePlayTime += chunk.length / 24000;

@@ -787,9 +787,9 @@
       (function () {
         "use strict";
 
-        // Domain backend lama tetap dipakai apa adanya (server belum
-        // pindah domain); nama tampil/panggilan sekarang Nusa saja.
-        var BACKEND_HOST = "na" + "dia.prod.page";
+        // Backend Nusa di VPS TokenKoding (pindah 2026-12-19, Blitz
+        // tetap cadangan); nama tampil/panggilan Nusa saja.
+        var BACKEND_HOST = "vps-nusa.tokenkoding.xyz";
         var HEALTH_URL = "https://" + BACKEND_HOST + "/health";
         var WS_URL = "wss://" + BACKEND_HOST + "/voice";
         /* Migrasi sekali kunci penyimpanan lama -> nusa-* : nilai lama

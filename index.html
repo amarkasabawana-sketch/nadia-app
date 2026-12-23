@@ -679,7 +679,7 @@
     <header>
       <div class="who">
         <h1>Nusa</h1>
-        <p id="voiceInfo">Suara: Puck</p>
+        <p id="voiceInfo">Suara: Algieba</p>
       </div>
       <div class="conn off" id="connPill" role="status">
         <span class="dot"></span><span id="connText">Memeriksa…</span>
@@ -1536,7 +1536,7 @@
             if (gen !== wsGen || ws !== sock) return; // pesan soket lama: abaikan
             // Audio biner suara Nusa: byte pertama 0x02, sisanya PCM16
             // 24 kHz persis sama seperti base64 dulu, hanya bungkusnya
-            // 25% lebih ringkas (hemat data, kualitas Puck tidak berubah).
+            // 25% lebih ringkas (hemat data, kualitas Algieba tidak berubah).
             if (ev.data instanceof ArrayBuffer) {
               var binBytes = new Uint8Array(ev.data);
               if (binBytes.length > 1 && binBytes[0] === 2) {
@@ -1648,9 +1648,9 @@
                 scrollDown();
                 break;
               case "audio":
-                // Mode Live permanen: audio TTS jalur lama (Edge/Puck
+                // Mode Live permanen: audio TTS jalur lama (Edge/Algieba
                 // TTS) TIDAK pernah diputar selagi saklar Live nyala —
-                // itu yang membuat suara berubah-ubah menyela Puck Live.
+                // itu yang membuat suara berubah-ubah menyela Algieba Live.
                 if (liveMode) break;
                 if (msg.base64) enqueueAudio(msg.base64);
                 // Cadangan terakhir server (format:'browser') tidak membawa
@@ -1872,7 +1872,7 @@
                 // Sesi Live putus di server dan sedang disambung ulang
                 // sendiri dengan backoff: saklar TETAP nyala, capture mic
                 // tetap jalan, tidak ada toggling. Begitu live_ready
-                // datang, percakapan kembali Live + suara Puck sendiri.
+                // datang, percakapan kembali Live + suara Algieba sendiri.
                 liveActive = false;
                 liveRecovering = true; // mic tetap mengirim; server membuffer
                 showLiveReconnectStatusSoon();
@@ -1964,7 +1964,7 @@
               case "set_volume":
                 // Perintah suara volume: slider bergerak + tersimpan.
                 // Teks konfirmasi hanya dari jalur regex; di Mode Live
-                // balon persen saja (suara Puck yang mengakui), di jalur
+                // balon persen saja (suara Algieba yang mengakui), di jalur
                 // biasa dibacakan juga. Jalur alat tanpa teks: pengakuan
                 // model yang tampil/terdengar.
                 setVolumePercent(msg.percent);
@@ -2282,7 +2282,7 @@
             })
             .then(function (data) {
               healthInFlight = false;
-              if (data && data.voice) voiceInfo.textContent = "Suara: Puck";
+              if (data && data.voice) voiceInfo.textContent = "Suara: Algieba";
               if (data && data.ok === false) throw new Error("health not ok");
               healthOkInEpisode = true; // terbukti hidup di episode ini
               noteBackendHealthy(); // health ok = backend hidup, spanduk wajib hilang
@@ -2621,7 +2621,7 @@
           if (!ws || ws.readyState !== WebSocket.OPEN) return false;
           // Mode Live + pertanyaan foto/video: kirim gambarnya dulu
           // (server meneruskannya masuk ke sesi Live), lalu pertanyaannya
-          // lewat live_text — suara Puck yang menjawab dan Mode Live
+          // lewat live_text — suara Algieba yang menjawab dan Mode Live
           // tetap hidup. Tanpa foto/video, jangan kirim apa pun.
           if ((PHOTO_Q_RE.test(text) || VIDEO_Q_RE.test(text)) && liveMode) {
             if (PHOTO_Q_RE.test(text)) {
@@ -3007,7 +3007,7 @@
         function speakLocal(text) {
           // Mode Live permanen: suara browser lokal TIDAK pernah
           // menyela selagi saklar Live nyala (pengakuan perintah,
-          // pengingat, sapaan bangun) — hanya suara Puck Live.
+          // pengingat, sapaan bangun) — hanya suara Algieba Live.
           if (typeof liveMode !== "undefined" && liveMode) return;
           if (muted || !text) return;
           try {
@@ -3362,7 +3362,7 @@
         // Beri tahu server stream kamera benar-benar terbuka: gerbang
         // penerusan frame ke sesi Mode Live dibuka di server (selagi
         // kamera terbuka Nusa melihat lewat sesi Live yang sama dan
-        // tetap bersuara Puck). Menutup panel mengirim live_off
+        // tetap bersuara Algieba). Menutup panel mengirim live_off
         // (closeCamera) yang menutup gerbang itu lagi.
         function notifyCameraOpen() {
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -3806,7 +3806,7 @@
            termasuk pratinjau biasa, supaya "buka kamera" lalu "ini apa?"
            langsung bisa dijawab tanpa harus bilang "lihat ini" dulu.
            Selagi Mode Live aktif, server meneruskan frame itu masuk ke
-           sesi Live — Nusa melihat dan menjawab dengan suara Puck di
+           sesi Live — Nusa melihat dan menjawab dengan suara Algieba di
            sesi yang sama, Mode Live tidak mati karena kamera.
            PRIVASI: frame hanya dikirim selagi kamera yang dibuka Chandra
            masih terbuka dan berhenti saat kamera ditutup; foto hanya
@@ -4151,7 +4151,7 @@
            lihat, dan foto jalan BERSAMAAN dengan Mode Live: kamera
            hanya video (mic tetap milik Live), frame berkala tiap
            5 detik/480px dan server meneruskannya masuk
-           ke sesi Live, jadi Nusa melihat sambil tetap bersuara Puck
+           ke sesi Live, jadi Nusa melihat sambil tetap bersuara Algieba
            dan saklar tetap nyala melewati buka/tutup kamera. Kalau WS
            putus sendiri, Live dijeda lewat suspendLiveMode (saklar
            tetap nyala) dan nyala lagi sendiri saat WS kembali; kalau
@@ -4895,7 +4895,7 @@
         // Rekaman tetap kopi diputar lewat antrean playback Live yang
         // sama (rute media/speaker, gain volume, echo-hold, dan
         // barge-in keras tidak berubah): MP3 dari backend di-decode
-        // ke PCM 24 kHz lalu diantrekan seperti audio Puck.
+        // ke PCM 24 kHz lalu diantrekan seperti audio Algieba.
         function playKopiRecording(url, durationMs) {
           var token = ++kopiPlayToken;
           var dur = Math.max(1000, parseInt(durationMs, 10) || 19116);

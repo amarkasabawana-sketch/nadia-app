@@ -1560,6 +1560,7 @@
                 msg.type === "reply" || msg.type === "live_audio" ||
                 msg.type === "live_interrupt" || msg.type === "live_ready" ||
                 msg.type === "play_music" || msg.type === "music_control" ||
+                msg.type === "play_kopi" || msg.type === "stop_kopi" ||
                 msg.type === "set_volume") {
               lastLiveRecv = Date.now();
             }
@@ -1951,7 +1952,14 @@
                 startDirectMusic(msg.query || "", msg.videos || []);
                 break;
               case "music_control":
+                if ((msg.action || "") === "stop" && typeof stopKopiRecording === "function") stopKopiRecording(true);
                 controlDirectMusic(msg.action || "");
+                break;
+              case "play_kopi":
+                if (typeof playKopiRecording === "function") playKopiRecording(msg.url || "/kopi.mp3", msg.durationMs || 19116);
+                break;
+              case "stop_kopi":
+                if (typeof stopKopiRecording === "function") stopKopiRecording(true);
                 break;
               case "set_volume":
                 // Perintah suara volume: slider bergerak + tersimpan.
@@ -4182,6 +4190,9 @@
         var liveJitterMs = 350;            // buffer awal giliran (350-800 ms)
         var livePlayTimer = null;          // scheduler antrean putar
         var liveLastPlayEndWall = 0;       // perkiraan dinding akhir audio terjadwal
+        var kopiPlayingUntil = 0;          // rekaman tetap kopi sedang diputar
+        var kopiPlayToken = 0;             // batalkan fetch/decode lama saat stop
+        var kopiEndTimer = null;
         // Tahan gema di hulu (2026-12-17 malam): suara Nusa dari
         // speaker nirkabel masuk lagi ke mic dan memotong
         // generasinya sendiri di Google. Selagi playback Nusa aktif
@@ -4866,6 +4877,77 @@
           if (!livePlayTimer) livePlayTimer = setInterval(scheduleLivePlayback, 50);
           scheduleLivePlayback();
         }
+        function reportKopiState(state) {
+          try {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "kopi_state", state: state }));
+            }
+          } catch (e) {}
+        }
+        function stopKopiRecording(report) {
+          var wasPlaying = kopiPlayingUntil > Date.now();
+          kopiPlayToken++;
+          kopiPlayingUntil = 0;
+          if (kopiEndTimer) { clearTimeout(kopiEndTimer); kopiEndTimer = null; }
+          flushLivePlayback();
+          if (report && wasPlaying) reportKopiState("stopped");
+        }
+        // Rekaman tetap kopi diputar lewat antrean playback Live yang
+        // sama (rute media/speaker, gain volume, echo-hold, dan
+        // barge-in keras tidak berubah): MP3 dari backend di-decode
+        // ke PCM 24 kHz lalu diantrekan seperti audio Puck.
+        function playKopiRecording(url, durationMs) {
+          var token = ++kopiPlayToken;
+          var dur = Math.max(1000, parseInt(durationMs, 10) || 19116);
+          kopiPlayingUntil = Date.now() + dur + 2500;
+          if (kopiEndTimer) clearTimeout(kopiEndTimer);
+          var fullUrl = /^https?:\/\//i.test(String(url || ""))
+            ? String(url) : ("https://" + BACKEND_HOST + (String(url || "/kopi.mp3").charAt(0) === "/" ? url : "/" + url));
+          fetch(fullUrl, { cache: "force-cache" }).then(function (r) {
+            if (!r.ok) throw new Error("kopi " + r.status);
+            return r.arrayBuffer();
+          }).then(function (buf) {
+            if (token !== kopiPlayToken) return null;
+            var ctx = livePlaybackContext();
+            if (!ctx || !ctx.decodeAudioData) throw new Error("decode tidak tersedia");
+            return ctx.decodeAudioData(buf);
+          }).then(function (audio) {
+            if (!audio || token !== kopiPlayToken) return;
+            var ch = audio.getChannelData(0);
+            var rate = audio.sampleRate || 24000;
+            var total = Math.floor(ch.length * 24000 / rate);
+            var chunkSamples = 12000; // 0,5 detik per potong
+            for (var start = 0; start < total; start += chunkSamples) {
+              var n = Math.min(chunkSamples, total - start);
+              var bytes = new Uint8Array(n * 2);
+              for (var i = 0; i < n; i++) {
+                var pos = (start + i) * rate / 24000;
+                var idx = Math.floor(pos);
+                var frac = pos - idx;
+                var a = ch[idx] || 0;
+                var b = ch[Math.min(idx + 1, ch.length - 1)] || 0;
+                var v = a + (b - a) * frac;
+                if (v > 1) v = 1; if (v < -1) v = -1;
+                var pcm = Math.round(v * 32767);
+                bytes[i * 2] = pcm & 255;
+                bytes[i * 2 + 1] = (pcm >> 8) & 255;
+              }
+              enqueueLiveAudio(bytes);
+            }
+            kopiPlayingUntil = Date.now() + dur + 1500;
+            kopiEndTimer = setTimeout(function () {
+              if (token !== kopiPlayToken) return;
+              kopiPlayingUntil = 0;
+              kopiEndTimer = null;
+              reportKopiState("ended");
+            }, dur + 1500);
+          }).catch(function () {
+            if (token !== kopiPlayToken) return;
+            kopiPlayingUntil = 0;
+            addSystem("Rekaman kopi belum bisa diputar — coba panggil lagi sebentar lagi.", true);
+            reportKopiState("error");
+          });
+        }
         function scheduleLivePlayback() {
           var ctx = livePlaybackCtx;
           if (!ctx || !livePlayQueue.length) return;
@@ -4902,6 +4984,13 @@
           if (!livePlayQueue.length && livePlayTimer) { clearInterval(livePlayTimer); livePlayTimer = null; setTimeout(function () { if (typeof unduckMusic === "function") unduckMusic(); }, 800); }
         }
         function flushLivePlayback() {
+          var kopiWasPlaying = kopiPlayingUntil > Date.now();
+          if (kopiWasPlaying) {
+            kopiPlayToken++;
+            kopiPlayingUntil = 0;
+            if (kopiEndTimer) { clearTimeout(kopiEndTimer); kopiEndTimer = null; }
+            setTimeout(function () { reportKopiState("stopped"); }, 0);
+          }
           livePlayQueue = [];
           livePlayTime = 0;
           liveLastPlayEndWall = 0;
